@@ -1,0 +1,18 @@
+# web-ml onboarding
+
+Perform these steps in a dedicated web-ml session:
+
+1. Run `git status --porcelain`. If it lists anything, stop and ask the maintainer to commit those changes on `main` first (specification-only changes as `docs: …`, others on their own branch); never stash, reset or commit them yourself. Work in this session's own worktree and session branch, synced with `main`; do not switch branches in the primary checkout.
+2. Add the `package.json` scripts in `templates/web-ml-AGENTS.md`, retaining repository-specific verification scripts, including `plans:baseline`. Adopt the staged-file hook and landing gate using the formatting runbook.
+3. Add `.gitattributes` with `* text=auto eol=lf`.
+4. Copy `templates/web-ml-decision-checklist.md` to `specification/decision-checklist.md`.
+5. Run `bun run plans:review migrate <plan> --agent '<Agent>' --model '<Model>'` on each active v1 plan. A legacy hash mismatch returns a plan to `draft`; this is expected for `add-machine-readable-model-specifications.md`.
+6. Run `bun run plans:close archive <plan>` for each legacy `implemented` plan.
+7. Once `bun run skills:test` passes through global links, use `git rm -r` on the in-repository lifecycle skill copies.
+8. Inspect the actual `package.json` scripts and documented required gates. Replace the full `bun test` stage at its existing location (including one reached indirectly through `verify`) with `bun run plans:baseline` exactly once, following the composition examples in `templates/web-ml-AGENTS.md`; if `verify` is absent, define it from the existing required checks plus the baseline once. Stop for an explicit decision if a required gate cannot be composed without guessing.
+9. Record the actual current structured failures in this session; add a `.test-baseline.json` allowance only with explicit reviewed justification for each entry, never historic names.
+10. Run the repository's `bun run verify` and confirm the baseline ran exactly once, with no raw full `bun test` alongside it, and that it was a full, non-bail run: the repository's Bun test configuration must not stop at the first failure or restrict which tests run.
+11. Copy `templates/web-ml-AGENTS.md` to `AGENTS.md` and keep the `## Repository boundary` section. Register `plans:records` and create or update the tracked `specification/requests/README.md` with the primary `main` holder and both receipt paths in `agent-workflow/docs/consumer-adoption.md` § Pending upstream requests.
+12. Add `.claude/worktrees/`, `.worktrees/` and the rooted `/specification/requests/.pending/` rule to `.gitignore`. Follow the adoption guide to verify the primary inbox, the `main` holder and standard text merge, and migrate eligible untracked legacy requests without overwriting. Verify both receipt paths in the adoption checkout and let in-flight sessions finish. Activate the matching shared skill and receiver rules before enabling submission in `samata-ml`, then set the receiver’s v2 marker before enabling v2 producers.
+13. Commit the adoption on your session branch with explicit paths as `chore: adopt agent workflow`, then ask the maintainer to approve landing it (`bun run git:land main --maintainer-approved`).
+14. Permissions (separate adoption session, maintainer approval): follow `templates/agent-permissions.md` to review `templates/claude-settings-web-ml.json`. Inspect the actual `package.json` scripts and drop allows for scripts that are absent, reconcile the existing `permissions` and `sandbox` settings (never merge into broad existing allows), and keep the template uninstalled until the fresh-session checks pass. Do not modify global settings, hooks or Antigravity grants in this session.

@@ -1,0 +1,169 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import scan_root
+
+SCANNER = Path(scan_root.__file__).resolve()
+FAKE_HOME = "/" + "fixture-home/someone"
+
+
+def secret() -> str:
+    return "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2"
+
+
+class ScanRootTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve() / "root"
+        self.root.mkdir()
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def scan(self, *private: str):
+        with mock.patch.object(scan_root, "home_directories", return_value={FAKE_HOME}):
+            return scan_root.scan_root(self.root, list(private))
+
+    def only(self, scan: str, name: str, line: int, *private: str) -> None:
+        findings = self.scan(*private)
+        self.assertEqual(
+            [(f.path, f.line, f.scan) for f in findings], [(name, line, scan)], findings
+        )
+
+    def test_clean_root_passes(self):
+        self.write(
+            "README.md", "# Title\n\n[Guide](docs/guide.md#top)\n[Site](https://example.test/a)\n"
+        )
+        self.write("docs/guide.md", "Back to [readme](../README.md).\n")
+        self.write("src/example.txt", "Use /Users/me/project or /home/dev/project here.\n")
+        self.assertEqual(self.scan(), [])
+
+    def test_secrets_are_named_by_file_and_line_without_the_value(self):
+        self.write("a.txt", "ok\n" + f"TOKEN={secret()}\n")
+        self.only("secret", "a.txt", 2)
+        self.assertNotIn(secret(), str(self.scan()[0]))
+        for prefix in ("gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "npm_"):
+            self.write("a.txt", prefix + "Z9y8X7w6V5u4T3s2R1q0P9o8\n")
+            self.only("secret", "a.txt", 1)
+        self.write("a.txt", "npm_short and ghp_tooshort\n")
+        self.assertEqual(self.scan(), [])
+        self.write("a.txt", "id " + "AKIA" + "0123456789ABCDEF" + "\n")
+        self.only("secret", "a.txt", 1)
+        self.write("a.txt", "-----BEGIN " + "RSA PRIVATE KEY-----\n")
+        self.only("secret", "a.txt", 1)
+        self.write("a.txt", "-----BEGIN " + "PRIVATE KEY-----\n")
+        self.only("secret", "a.txt", 1)
+
+    def test_private_paths_from_option_and_home(self):
+        prefix = "/" + "srv/private-checkout/"
+        self.write("a.txt", "x\ny " + prefix + "file\n")
+        self.only("private-path", "a.txt", 2, prefix)
+        self.assertEqual(self.scan(), [])
+        self.write("a.txt", f"see {FAKE_HOME}/notes\n")
+        self.only("private-path", "a.txt", 1)
+        self.write("a.txt", f"see {FAKE_HOME}-other/notes\n")
+        self.assertEqual(self.scan(), [])
+
+    def test_home_directory_is_resolved_from_the_environment(self):
+        home = "/" + "fixture-environment-home/user"
+        self.write("a.txt", f"{home}/x\n")
+        environment = {**os.environ, "HOME": home}
+        result = subprocess.run(
+            [sys.executable, str(SCANNER), str(self.root)],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a.txt:1: [private-path]", result.stderr)
+
+    def test_citations_and_long_digests(self):
+        self.write("a.md", "See " + "workflow@" + "0123456789abcdef" * 2 + "01234567\n")
+        self.only("citation", "a.md", 1)
+        self.write("a.md", "See " + "owner/repo@" + "abcdef1" + " and " + "web-ml@" + "ABCDEF12\n")
+        self.assertEqual(len(self.scan()), 1)
+        self.write("a.md", "pin " + "plugin@" + "0123456789abcdef" * 4 + "\n")
+        self.assertEqual(self.scan(), [])
+        self.write("a.md", "version pkg@1.2.3 and user@example.test\n")
+        self.assertEqual(self.scan(), [])
+
+    def test_archive_and_broken_links_apply_to_markdown_only(self):
+        self.write("docs/a.md", "[Old](../plans/archive/old.md)\n")
+        self.write("plans/archive/old.md", "old\n")
+        self.only("archive-link", "docs/a.md", 1)
+        self.write("docs/a.md", "ok\n")
+        self.write("src/build.py", 'link = "[x](../plans/archive/old.md)"\n')
+        self.assertEqual(self.scan(), [])
+        self.write("docs/a.md", "line\n[Gone](missing.md)\n")
+        self.only("broken-link", "docs/a.md", 2)
+        self.write("docs/a.md", "[Out](../../outside.md)\n[Ref][r]\n\n[r]: absent.md\n")
+        self.assertEqual([f.line for f in self.scan()], [1, 4])
+        self.write("docs/a.md", "[Template](../<slug>.md) and [Other](history/<slug>.md)\n")
+        self.assertEqual(self.scan(), [])
+        self.write("docs/a.md", "```\n[Gone](missing.md)\n```\n`[Gone](missing.md)`\n[Top](#top)\n")
+        self.assertEqual(self.scan(), [])
+
+    def test_allowlist_exempts_only_exact_citation_and_archive_entries(self):
+        citation = "workflow@" + "0123456789abcdef" * 2 + "01234567"
+        self.write("docs/a.md", f"x\n{citation}\n")
+        self.write("plans/archive/old.md", "old\n")
+        self.write("docs/b.md", "[Old](../plans/archive/old.md)\n")
+        self.assertEqual(len(self.scan()), 2)
+        entries = [
+            {"file": "docs/a.md", "line": 2, "scan": "citation", "reason": "Placeholder."},
+            {"file": "docs/b.md", "line": 1, "scan": "archive-link", "reason": "Fixture."},
+        ]
+        self.write("templates/public-release/scan-allowlist.json", json.dumps({"entries": entries}))
+        self.assertEqual(self.scan(), [])
+        self.write("docs/a.md", f"x\ny\n{citation}\n")
+        self.only("citation", "docs/a.md", 3)
+
+    def test_allowlist_never_exempts_secrets_private_paths_or_broken_links(self):
+        self.write("a.md", f"{secret()}\n{FAKE_HOME}/x\n[Gone](missing.md)\n")
+        entries = [
+            {"file": "a.md", "line": line, "scan": scan, "reason": "Attempt."}
+            for line, scan in ((1, "secret"), (2, "private-path"), (3, "broken-link"))
+        ]
+        self.write("templates/public-release/scan-allowlist.json", json.dumps({"entries": entries}))
+        kinds = sorted({f.scan for f in self.scan()})
+        self.assertEqual(kinds, ["allowlist", "broken-link", "private-path", "secret"])
+
+    def test_cli_names_file_and_line_and_sets_exit_code(self):
+        self.write("a.txt", f"x\n{secret()}\n")
+        result = subprocess.run(
+            [sys.executable, str(SCANNER), str(self.root)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a.txt:2: [secret]", result.stderr)
+        self.assertNotIn(secret(), result.stderr + result.stdout)
+        (self.root / "a.txt").write_text("clean\n", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(SCANNER), str(self.root)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_git_directory_symlinks_and_binary_files_are_skipped(self):
+        self.write(".git/config", f"{secret()}\n")
+        (self.root / "blob.bin").write_bytes(b"\xff\xfe" + secret().encode())
+        (self.root / "link.md").symlink_to("missing.md")
+        self.assertEqual(self.scan(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,100 @@
+{
+	"$schema": "https://antigravity.google/schemas/agents.v1.json",
+	"version": "1.0.0",
+	"description": "Custom Antigravity agent profiles aligned with the model routing matrix in root AGENTS.md § Model routing.",
+	"profiles": {
+		"Architect": {
+			"role": "Specification & Implementation Planner",
+			"lifecycleStatuses": ["stub", "draft"],
+			"model": "Gemini 4 Argon",
+			"thinkingEffort": "High",
+			"skills": ["create-plan", "lit-architecture-planner", "add-dataset"],
+			"subagents": ["Scout"],
+			"permissions": {
+				"read": ["AGENTS.md", "specification/**", "templates/**"],
+				"write": [
+					"specification/plans/**",
+					"specification/HUMAN.md",
+					"specification/mockups/ui-scaffold/drafts/**"
+				],
+				"forbidDirectSourceSweep": true
+			},
+			"notes": "Must delegate source tree discovery to Scout before reading implementation files; enforces ambiguity gate in Risks and open questions."
+		},
+		"Auditor": {
+			"role": "Adversarial Plan & Implementation Reviewer and Ad Hoc Repository Auditor",
+			"lifecycleStatuses": ["ready-for-review", "implemented"],
+			"model": "Gemini 4 Carbon",
+			"thinkingEffort": "High",
+			"context": "fork",
+			"skills": [
+				"review-codebase",
+				"verify-plan",
+				"verify-implementation",
+				"zig-wasm-memory-audit"
+			],
+			"subagents": ["Scout"],
+			"permissions": {
+				"read": ["AGENTS.md", "specification/**"],
+				"write": ["specification/plans/**"],
+				"verificationOnly": true
+			},
+			"notes": "Runs in a forked context and delegates discovery to Scout. An explicitly invoked review-codebase audit creates only new stubs and index rows; other Auditor skills retain existing plan-edit rights for lifecycle reviews and transitions."
+		},
+		"Builder": {
+			"role": "Specification-Constrained Implementer",
+			"lifecycleStatuses": ["ready", "implemented"],
+			"model": "Gemini 4 Hydrogen",
+			"thinkingEffort": "High",
+			"context": "fork",
+			"skills": ["implement", "lit-component-implementer", "add-dataset"],
+			"subagents": ["Scout"],
+			"permissions": {
+				"allowedShellSource": "AGENTS.md#Verification Commands",
+				"write": [
+					"src/**",
+					"css/**",
+					"content/**",
+					"tests/**",
+					"test/**",
+					"specification/plans/**"
+				]
+			},
+			"notes": "Executes approved tasks strictly without unrequested refactoring; shell commands restricted to Verification Commands in target repository AGENTS.md."
+		},
+		"Scout": {
+			"role": "Read-Only Codebase & Cross-Repo Explorer",
+			"lifecycleStatuses": [
+				"stub",
+				"draft",
+				"ready-for-review",
+				"ready",
+				"implemented",
+				"archived"
+			],
+			"model": "Gemini 4 Hydrogen",
+			"thinkingEffort": "Medium",
+			"subagentDefinition": "../subagents/codebase-scout.md",
+			"permissions": {
+				"tools": ["Read", "Grep", "Glob"],
+				"readOnly": true,
+				"crossRepoAllow": [
+					"../web-ml/specification/public-api/**",
+					"../web-ml/index.ts",
+					"../web-ml/dist/**/*.d.ts",
+					"./node_modules/web-ml/specification/public-api/**",
+					"./node_modules/web-ml/dist/**/*.d.ts"
+				],
+				"crossRepoDeny": [
+					"../web-ml/src/**/*.zig",
+					"../web-ml/**/*.zig",
+					"../web-ml/specification/internals/**",
+					"./node_modules/web-ml/**/*.zig",
+					"./node_modules/web-ml/specification/internals/**"
+				]
+			},
+			"maxResponseWords": 600,
+			"notes": "Returns exact file paths, line numbers, and exported signatures; never dumps files >= 40 lines. Deny rules take precedence including through symlinks; cross-repository access is downstream from samata-ml only. Private implementation remains denied."
+		}
+	}
+}

@@ -1,0 +1,36 @@
+{
+	"version": 1,
+	"checks": {
+		"build": {
+			"runner": "agent",
+			"scope": "full",
+			"mode": "current",
+			"argv": ["python3", "fixture.py", "build", "current"]
+		},
+		"check": {
+			"runner": "agent",
+			"scope": "full",
+			"mode": "default",
+			"argv": ["python3", "fixture.py", "check"]
+		},
+		"other-mode": {
+			"runner": "agent",
+			"scope": "scoped",
+			"mode": "other",
+			"argv": ["python3", "fixture.py", "build", "other"]
+		},
+		"owner": {
+			"runner": "ci",
+			"scope": "full",
+			"mode": "current",
+			"manual": "Inspect revision, mode and artifact digest; retain the CI run link."
+		},
+		"pack": {
+			"runner": "agent",
+			"scope": "full",
+			"mode": "current",
+			"argv": ["python3", "fixture.py", "pack"]
+		}
+	},
+	"verify": ["build", "pack", "check"]
+}

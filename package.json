@@ -1,0 +1,28 @@
+{
+	"name": "workflow",
+	"private": true,
+	"license": "Apache-2.0",
+	"scripts": {
+		"plans:records": "python3 global-skills/create-plan/scripts/plan_records.py",
+		"plans:check": "python3 global-skills/create-plan/scripts/validate_plan.py",
+		"plans:task": "python3 global-skills/implement/scripts/task_gate.py",
+		"plans:review": "python3 global-skills/verify-plan/scripts/review_gate.py",
+		"plans:close": "python3 global-skills/verify-implementation/scripts/close_plan.py",
+		"plans:baseline": "python3 global-skills/implement/scripts/check_baseline.py",
+		"git:sync": "python3 global-skills/implement/scripts/git_land.py sync",
+		"git:land": "python3 global-skills/implement/scripts/git_land.py land",
+		"git:status": "python3 global-skills/implement/scripts/git_land.py status",
+		"git:release": "python3 global-skills/implement/scripts/git_land.py release",
+		"git:tidy": "python3 global-skills/implement/scripts/git_land.py tidy",
+		"skills:test": "python3 global-skills/verify-plan/scripts/run_skill_tests.py global-skills",
+		"format": "python3 global-skills/implement/scripts/format_repo.py --write",
+		"format:check": "python3 global-skills/implement/scripts/format_repo.py --check",
+		"release:test": "python3 templates/public-release/run_release_tests.py",
+		"release:rehearse": "python3 templates/public-release/rehearse_export.py",
+		"release:scan": "python3 templates/public-release/scan_root.py",
+		"verify": "bun run skills:test && bun run release:test && bun run plans:check"
+	},
+	"devDependencies": {
+		"prettier": "3.10.1"
+	}
+}
