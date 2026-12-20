@@ -104,7 +104,7 @@ Check: <name> NOT RUN: <reason>
 
 At least one `Review:` line and one `Check:` line are required; `NOT RUN` requires a non-empty reason. Check names may contain spaces and `/`, so a `Check:` value is parsed as follows:
 
-- If it contains `NOT RUN:`, the name is the text before the first occurrence and the reason the text after it.
+- If it contains ` NOT RUN: `, the name is the text before the first occurrence and the reason the text after it.
 - Otherwise the last space-separated token is the URL and the token before it the status (`PASS` or `FAIL`); the rest is the name.
 
 Names are compared exactly after trimming surrounding whitespace. `approved by` records the maintainer's own statement: GitHub enforced the review at merge time, and the offline verifier checks only that the login is listed.
