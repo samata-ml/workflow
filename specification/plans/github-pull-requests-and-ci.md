@@ -1,9 +1,9 @@
 # GitHub pull request verification and integration evidence
 
-**Status:** ready | **Updated:** 2026-12-20T21:56:59Z
+**Status:** ready | **Updated:** 2026-12-20T23:17:18Z
 **Authors:** Claude Code (claude-opus-5-5), Codex (GPT-6), Claude Code (claude-sonnet-5-5) | **Created:** 2026-11-15T13:42:27Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-20T21:12:15Z | **Verification:** approved
-**Verified hash:** sha256:2d71c7e84392a79b6d16bc87ac8f3f4227c525c684ab7cc19e3cedd8f893f751
+**Verified hash:** sha256:45fc0ef7314e4312f98cef63b78ff97153c1b2321bffad95199f6534a990cd28
 **Implementation verified by:** — | **Implementation verified:** —
 
 **History:** [history/github-pull-requests-and-ci.md](history/github-pull-requests-and-ci.md)
@@ -104,7 +104,7 @@ Check: <name> NOT RUN: <reason>
 
 At least one `Review:` line and one `Check:` line are required; `NOT RUN` requires a non-empty reason. Check names may contain spaces and `/`, so a `Check:` value is parsed as follows:
 
-- If it contains ` NOT RUN: `, the name is the text before the first occurrence and the reason the text after it.
+- If it contains the separator NOT RUN: with one space before it and one after it, as in `<name> NOT RUN: <reason>`, the name is the text before the first occurrence of that separator and the reason the text after it.
 - Otherwise the last space-separated token is the URL and the token before it the status (`PASS` or `FAIL`); the rest is the name.
 
 Names are compared exactly after trimming surrounding whitespace. `approved by` records the maintainer's own statement: GitHub enforced the review at merge time, and the offline verifier checks only that the login is listed.
