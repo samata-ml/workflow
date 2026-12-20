@@ -20,7 +20,8 @@
 		"release:test": "python3 templates/public-release/run_release_tests.py",
 		"release:rehearse": "python3 templates/public-release/rehearse_export.py",
 		"release:scan": "python3 templates/public-release/scan_root.py",
-		"verify": "bun run skills:test && bun run release:test && bun run plans:check"
+		"github:test": "python3 templates/github/run_github_tests.py",
+		"verify": "bun run skills:test && bun run release:test && bun run github:test && bun run plans:check"
 	},
 	"devDependencies": {
 		"prettier": "3.10.1"
