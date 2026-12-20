@@ -1,9 +1,9 @@
 # GitHub pull request verification and integration evidence
 
-**Status:** ready-for-review | **Updated:** 2026-12-20T21:09:28Z
+**Status:** ready | **Updated:** 2026-12-20T21:12:15Z
 **Authors:** Claude Code (claude-opus-5-5), Codex (GPT-6), Claude Code (claude-sonnet-5-5) | **Created:** 2026-11-15T13:42:27Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
-**Verified hash:** —
+**Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-20T21:12:15Z | **Verification:** approved
+**Verified hash:** sha256:2d71c7e84392a79b6d16bc87ac8f3f4227c525c684ab7cc19e3cedd8f893f751
 **Implementation verified by:** — | **Implementation verified:** —
 
 **History:** [history/github-pull-requests-and-ci.md](history/github-pull-requests-and-ci.md)
