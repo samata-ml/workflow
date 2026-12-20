@@ -1,9 +1,9 @@
 # Shared community files and contribution templates
 
-**Status:** ready-for-review | **Updated:** 2026-12-20T21:35:06Z
+**Status:** ready | **Updated:** 2026-12-20T21:36:27Z
 **Authors:** Claude Code (claude-opus-5-5), Codex (GPT-6), Claude Code (claude-sonnet-5-5) | **Created:** 2026-11-30T10:14:26Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
-**Verified hash:** —
+**Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-20T21:36:27Z | **Verification:** approved
+**Verified hash:** sha256:eb9b9119b6f74129762f35655b1db7ba3a3016d96b7ca7619d2a5336dbd959bf
 **Implementation verified by:** — | **Implementation verified:** —
 
 **History:** [history/community-health-templates.md](history/community-health-templates.md)
