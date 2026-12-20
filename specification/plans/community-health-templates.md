@@ -1,8 +1,8 @@
 # Shared community files and contribution templates
 
-**Status:** ready-for-review | **Updated:** 2026-12-20T21:27:23Z
+**Status:** draft | **Updated:** 2026-12-20T21:30:19Z
 **Authors:** Claude Code (claude-opus-5-5), Codex (GPT-6), Claude Code (claude-sonnet-5-5) | **Created:** 2026-11-30T10:14:26Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
+**Verified by:** — | **Verified:** — | **Verification:** changes-requested
 **Verified hash:** —
 **Implementation verified by:** — | **Implementation verified:** —
 
