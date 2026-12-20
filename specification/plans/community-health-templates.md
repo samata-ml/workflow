@@ -1,8 +1,8 @@
 # Shared community files and contribution templates
 
-**Status:** draft | **Updated:** 2026-12-20T21:34:06Z
+**Status:** ready-for-review | **Updated:** 2026-12-20T21:35:06Z
 **Authors:** Claude Code (claude-opus-5-5), Codex (GPT-6), Claude Code (claude-sonnet-5-5) | **Created:** 2026-11-30T10:14:26Z
-**Verified by:** — | **Verified:** — | **Verification:** changes-requested
+**Verified by:** — | **Verified:** — | **Verification:** pending
 **Verified hash:** —
 **Implementation verified by:** — | **Implementation verified:** —
 
@@ -81,10 +81,10 @@
 1. Each `ISSUE_TEMPLATE/*.yml` other than `config.yml` has top-level `name:`, `description:` and `body:` lines. Its `labels:` values are a subset of the intake label list above. As a content decision, not a rule, the shipped forms apply only `needs-triage`. Line-based parsing is used, without PyYAML.
 2. `config.yml` contains `blank_issues_enabled: false` and a `contact_links` entry whose URL contains `/discussions`.
 3. The PR template contains every evidence key listed under Technical decisions, the strings `Signed-off-by` and `AI assistance`, and `NOT RUN: <reason>`.
-4. `CODE_OF_CONDUCT.md` contains `Contributor Covenant`, `version 2.1` and `bets_article.5p@icloud.com`. `SECURITY.md` contains `private vulnerability reporting` and a supported-versions table.
+4. `CODE_OF_CONDUCT.md` contains `Contributor Covenant`, `version 2.1` and `bets_article.5p@icloud.com`. `SECURITY.md` contains `private vulnerability reporting` and a supported-versions table: a Markdown table whose header row contains the cells `Version` and `Supported`, followed by a separator row and at least one data row.
 5. `CONTRIBUTING.md` contains `git commit -s`, `git rebase --signoff`, `Section 5`, `developercertificate.org`, `accepted` and `regression test`.
 6. Templates may contain only `{{UPPER_SNAKE}}` placeholders. Adopted files contain none.
-7. `scan_root.py` is run as a subprocess (60 s timeout); a non-zero exit fails with its findings. Without `--adopted` it scans `<root>`. With `--adopted` it scans a temporary directory holding only the present community files at their repository-relative paths, so unrelated repository content is not scanned. In that mode a relative link from a community file to a target outside the set, such as `LICENSE`, `AGENTS.md` or `docs/WORKFLOW.md`, counts as broken only if the target is missing from `<root>`. For each target that exists, the checker creates an empty stand-in file or directory at the same relative path in the temporary directory, never a copy, so the stand-ins carry no links of their own.
+7. `scan_root.py` is run as a subprocess (60 s timeout) on a temporary directory holding only the community files present in `<root>`, at their relative paths. The checker, its tests and other content are never scanned. Exit 1 fails with its findings. Exit 2, any other non-zero exit, a crash or a timeout fails as `FAIL scan: scanner error <detail>`, never as a pass. In template mode, a link from a community file to anything outside the set must be a full `https://` URL or plain text, and `templates/community/` contains no stub `LICENSE` or other stand-in that adopters would copy. In that mode a relative link from a community file to a target outside the set, such as `LICENSE`, `AGENTS.md` or `docs/WORKFLOW.md`, counts as broken only if the target is missing from `<root>`. For each target that exists, the checker creates an empty stand-in file or directory at the same relative path in the temporary directory, never a copy, so the stand-ins carry no links of their own.
 
 Run as `check_community.py templates/community`, and as `check_community.py . --adopted` for the hub's adopted files.
 
@@ -101,17 +101,27 @@ Run as `check_community.py templates/community`, and as `check_community.py . --
 - **Risk:** routine
 - **Likely files:** `templates/community/`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `FORKS.md`, `THIRD_PARTY_NOTICES.md` — Contributor Covenant entry only, `.github/PULL_REQUEST_TEMPLATE.md`, `README.md`, `docs/consumer-adoption.md`, `package.json`, `AGENTS.md` — Verification Commands only, `specification/README.md`, `specification/HUMAN.md`
 - **Must not touch:** `LICENSE`, `NOTICE`, `global-skills/`, `templates/github/`, `templates/public-release/`, `.github/workflows/`, `.github/ISSUE_TEMPLATE/`, `specification/plans/archive/`, `specification/plans/fix-authorisations/`, `specification/requests/`
-- **Implementation:** Create every file under `templates/community/` named in Scope and Technical decisions, including the Contributor Covenant 2.1 text with the decided contact. Write `check_community.py`, `run_community_tests.py` and the tests, and register `community:test`. If `package.json` already has `github:test` from the PR/CI plan, keep it; insert `community:test` immediately before `plans:check`. Adopt in the hub, by filling placeholders:
+- **Implementation:** Create every file under `templates/community/` named in Scope and Technical decisions, including the Contributor Covenant 2.1 text with the decided contact. Write `check_community.py`, `run_community_tests.py` and the tests, and register `community:test`. Script standards (`docs/script-standards.md`):
+  - **SCRIPT-01:** standard library only, run by the repository's pinned Python, with no installs.
+  - **SCRIPT-02:** the checker CLI (`<root>`, `--adopted`, `--help`, exit codes 0/1/2) is a contract, with tests through the real command line.
+  - **SCRIPT-03:** `verify` runs the full `community:test` suite, with no scoped run.
+  - **SCRIPT-05:** a bounded scanner subprocess (60 s), with the temporary directory removed on every path.
+  - **SCRIPT-06:** one `PASS|FAIL` line per rule and file, and a single `RESULT` line.
+  - **SCRIPT-04 is N/A:** no artefacts are shared between runs.
+  - **SCRIPT-07 is N/A:** this plan adds no fork CI workflow, and the checker is read-only and needs no credentials. If `package.json` already has `github:test` from the PR/CI plan, keep it; insert `community:test` immediately before `plans:check`. Adopt in the hub, by filling placeholders:
   - root `SECURITY.md`, `CODE_OF_CONDUCT.md` and `FORKS.md`;
   - `.github/PULL_REQUEST_TEMPLATE.md`, using the hub's `.github/pr-evidence.json` check names if that file exists, otherwise the names listed in the PR/CI plan;
   - a revised root `CONTRIBUTING.md` that keeps its current workflow-guide summary and adds intake, DCO, contribution terms, the interim AI paragraph, fork guidance and credit.
 
   Link `SECURITY.md` and `CODE_OF_CONDUCT.md` from the `README.md` "Contributing and licence" section. Add an adoption table to `docs/consumer-adoption.md`: file, owner (governance, hub, library, datasets, app) and whether it is vendored or an organisation default. Add the two HUMAN.md items:
-  - **Rehearsal:** on a disposable organisation repository, copy `templates/community/`, create `needs-triage`, open New issue for each form and one PR. Record one dated row per artefact: artefact, URL, renders as expected (yes or no), maintainer login.
-  - **Adoption:** once the intake plan's labels and organisation Discussions exist, an agent copies `templates/community/ISSUE_TEMPLATE/` into `.github/ISSUE_TEMPLATE/` as a `docs:` change, and `bun run community:test` passes, since its real-tree case covers the adopted files.
+  - **Rehearsal:** on a disposable organisation repository, copy only the community file set (the top-level documents and `.github/`, not the checker, its tests or `org-defaults/`), fill the placeholders, create `needs-triage`, open New issue for each form and one PR. Record one dated row per artefact: artefact, URL, renders as expected (yes or no), maintainer login.
+  - **Adoption:** once the intake plan's labels and organisation Discussions exist, an agent copies `templates/community/.github/ISSUE_TEMPLATE/` into `.github/ISSUE_TEMPLATE/` and fills every placeholder, as a `docs:` change, and `bun run community:test` passes, since its real-tree case covers the adopted files.
 - **Acceptance criteria:**
   - [ ] `bun run community:test` discovers `templates/community/test_*.py`, fails when none exist, and `bun run verify` runs it.
-  - [ ] A `community:test` case runs `check_community.py templates/community` and `check_community.py <repository root> --adopted` on the real tree and requires exit 0, so `bun run verify` proves both.
+  - [ ] A `community:test` case runs `check_community.py templates/community` and `check_community.py <repository root> --adopted` on the real tree and requires exit 0, so `bun run verify` proves both. The same case asserts that the five adopted hub files exist (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `FORKS.md` and `.github/PULL_REQUEST_TEMPLATE.md`), so deleting one fails the suite.
+  - [ ] CLI tests run the real script as a subprocess, following SCRIPT-02. `--help` exits 0 with usage text, a valid template root exits 0, a missing `<root>` exits 2 and an unknown option exits 2.
+  - [ ] Following SCRIPT-05, a fake scanner substituted for `scan_root.py` that exits 2, crashes or sleeps past the timeout makes rule 7 fail with `FAIL scan: scanner error`, and leaves no temporary directory behind.
+  - [ ] Test fixtures build home-directory paths in code, for example from `Path.home()`, never as literal strings in the repository.
   - [ ] In adopted mode, a community file linking `AGENTS.md` and `docs/WORKFLOW.md`, whose own links point elsewhere, passes rule 7 through stand-ins. A link to a missing target fails.
   - [ ] Each rule from 1 to 7 fails a fixture built in a temporary directory that breaks only that rule. Cases include a form applying an undefined label, `blank_issues_enabled: true`, a missing `Check:` row key, a wrong conduct contact, a leftover placeholder in an adopted file, and a home-directory path caught by `scan_root.py`.
   - [ ] The adopted `CONTRIBUTING.md` keeps the Apache-2.0 Section 5 sentence and states the DCO certification, exact trailer matching, the agent rule, the maintainer exemption, the `accepted`-issue and regression-test rules, and the interim AI paragraph. It names no policy file that does not exist.
