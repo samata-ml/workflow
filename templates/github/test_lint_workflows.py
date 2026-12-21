@@ -13,7 +13,8 @@ import lint_workflows  # noqa: E402
 import run_github_tests  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
+CHECKOUT_SHA = "11bd71901bbe5b1630ceea73d27597364c9af683"
+CHECKOUT = "actions/checkout@" + CHECKOUT_SHA
 VALID = f"""name: fixture
 on:
   pull_request:
@@ -156,7 +157,7 @@ class RuleTest(unittest.TestCase):
         self.assertOnly(mutate(CHECKOUT, "actions/checkout@v4"), "40-hex")
 
     def test_rejects_short_sha_action(self) -> None:
-        self.assertOnly(mutate(CHECKOUT, "actions/checkout@11bd719"), "40-hex")
+        self.assertOnly(mutate(CHECKOUT, "actions/checkout@" + CHECKOUT_SHA[:7]), "40-hex")
 
     def test_accepts_local_action_and_digest_docker(self) -> None:
         text = mutate(

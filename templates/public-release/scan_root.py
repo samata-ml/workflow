@@ -22,6 +22,11 @@ SECRETS = (
 CITATION = re.compile(
     r"(?<![\w./-])(?:[A-Za-z0-9][\w.-]*/)?[A-Za-z0-9][\w.-]*@[0-9a-fA-F]{7,40}(?![0-9a-fA-F])"
 )
+PINNED_USES = re.compile(
+    r"^(\s*(?:-\s+)?uses:\s*)([\"']?)"
+    r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}"
+    r"\2(?=\s+#|\s*$)"
+)
 INLINE_LINK = re.compile(r"\]\(\s*(<[^>\n]*>|[^\s)]+)")
 REFERENCE_LINK = re.compile(r"^ {0,3}\[[^\]\n]+\]:\s*(<[^>\n]*>|\S+)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -132,6 +137,7 @@ def scan_root(root: Path, private_paths: list[str] | None = None) -> list[Findin
                 continue
             relative = path.relative_to(root).as_posix()
             markdown = name.endswith(".md")
+            yaml = name.endswith((".yml", ".yaml"))
             fence = ""
             for number, line in enumerate(text.splitlines(), 1):
 
@@ -144,7 +150,8 @@ def scan_root(root: Path, private_paths: list[str] | None = None) -> list[Findin
                         report("secret", f"{label} (value withheld)")
                 if any(pattern.search(line) for pattern in patterns):
                     report("private-path", "private path or home directory")
-                if CITATION.search(line):
+                cited = PINNED_USES.sub(r"\1", line, count=1) if yaml else line
+                if CITATION.search(cited):
                     report("citation", "repository citation by commit")
                 if not markdown:
                     continue
