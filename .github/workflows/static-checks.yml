@@ -15,7 +15,7 @@ env:
   # Set through an ordinary PR, only after the scripts commit is on the published default
   # branch, and then update the organisation ruleset's workflow pin. While the placeholder
   # stands, every job fails closed in its first step.
-  HUB_SCRIPTS_SHA: "0000000000000000000000000000000000000000"
+  HUB_SCRIPTS_SHA: "6ebde9cc8e39f8251b8d19984f4b93b6b332dd56"
 
 jobs:
   unicode:
@@ -126,7 +126,8 @@ jobs:
         with:
           python-version: "3.13.1"
       - name: Install the pinned zizmor from the hub scripts checkout
-        run: pip install --no-input --require-hashes --only-binary :all: -r hub/templates/github/requirements-static.txt
+        run: |
+          pip install --no-input --require-hashes --only-binary :all: -r hub/templates/github/requirements-static.txt
       - name: Audit changed workflows with zizmor
         working-directory: pr
         env:

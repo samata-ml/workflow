@@ -23,6 +23,9 @@ FORBIDDEN_TRIGGERS = re.compile(r"\b(pull_request_target|workflow_run)\b")
 SELF_HOSTED = re.compile(r"\bself-hosted\b")
 SECRET_REF = re.compile(r"\bsecrets\.([A-Za-z0-9_]+)")
 ALLOWED_PERMISSION_VALUES = {"read", "none"}
+# A block-style mapping entry: optional list marker, a plain key, then `:` and the value.
+MAPPING_ENTRY = re.compile(r"^(\s*(?:-\s+)?)([^\s\"'#{\[\-][^:]*?|-[^\s:][^:]*?):(?:\s+(.*))?$")
+BLOCK_SCALAR = re.compile(r"^[|>][-+0-9]*$")
 
 
 def strip_comment(line: str) -> str:
@@ -62,6 +65,39 @@ def uses_pin_problem(value: str) -> str | None:
     if SHA_PIN.match(value):
         return None
     return "action is not pinned by a full 40-hex commit SHA"
+
+
+def plain_value_problems(lines: list[str]) -> list[tuple[int, str]]:
+    """Return (line number, message) for plain scalars GitHub's YAML parser rejects.
+
+    A plain (unquoted, non-block, non-flow) value may not contain `: ` or end in
+    `:`. Lines inside a block scalar are content, not values, and are skipped.
+    """
+    found: list[tuple[int, str]] = []
+    block_column = None
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if block_column is not None:
+            if indent_of(line) > block_column:
+                continue
+            block_column = None
+        entry = MAPPING_ENTRY.match(line)
+        if not entry:
+            continue
+        value = (entry.group(3) or "").strip()
+        if not value:
+            continue
+        if BLOCK_SCALAR.match(value):
+            block_column = len(entry.group(1))
+            continue
+        if value[0] in "\"'{[":
+            continue
+        if re.search(r":\s", value) or value.endswith(":"):
+            key = entry.group(2).strip()
+            message = f"{key}: plain value contains ': ' or ends in ':'"
+            found.append((i + 1, message + "; quote it or use a block scalar"))
+    return found
 
 
 def _step_block(lines: list[str], index: int) -> tuple[int, int]:
@@ -166,6 +202,9 @@ def lint_text(text: str, name: str = "<workflow>") -> list[str]:
         image = re.match(r"^(?:-\s+)?image:\s*(\S.*)$", stripped)
         if image and not IMAGE_PIN.match(unquote(image.group(1))):
             fail(number, f"image: {unquote(image.group(1))} is not pinned by sha256 digest")
+
+    for number, message in plain_value_problems(lines):
+        fail(number, message)
 
     if workflow_permissions is None:
         problems.append(f"{name}: workflow-level permissions: {{}} is missing")

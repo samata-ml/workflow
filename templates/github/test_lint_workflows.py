@@ -179,6 +179,39 @@ class RuleTest(unittest.TestCase):
         )
         self.assertOnly(text, "sha256")
 
+    def test_rejects_plain_value_containing_colon_space(self) -> None:
+        line = "      - run: pip install --only-binary :all: -r requirements.txt"
+        problems = lint_workflows.lint_text(mutate("      - run: echo ok", line))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(":14: run: plain value contains ': '", problems[0])
+
+    def test_rejects_plain_value_ending_in_colon(self) -> None:
+        self.assertOnly(mutate("      - run: echo ok", "      - run: echo ok:"), "ends in ':'")
+
+    def test_rejects_plain_value_on_a_key_after_the_list_item(self) -> None:
+        text = mutate("      - run: echo ok", "      - name: Step: one\n        run: echo ok")
+        self.assertOnly(text, "name: plain value contains ': '")
+
+    def test_accepts_colon_space_in_block_scalar_quotes_flow_and_urls(self) -> None:
+        cases = (
+            "      - run: |\n          pip install --only-binary :all: -r requirements.txt\n"
+            "          echo key: value:\n        shell: bash",
+            "      - run: >-\n          echo a: b",
+            '      - run: "pip install --only-binary :all: -r requirements.txt"',
+            "      - run: 'echo a: b'",
+            "      - run: echo https://example.test/a",
+            "      - run: echo ok\n        env: { A: b, C: d }",
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertEqual(lint_workflows.lint_text(mutate("      - run: echo ok", case)), [])
+
+    def test_block_scalar_ends_at_a_sibling_key(self) -> None:
+        text = mutate(
+            "      - run: echo ok", "      - run: |\n          echo ok\n        name: Step: two"
+        )
+        self.assertOnly(text, "name: plain value contains ': '")
+
     def test_comments_do_not_trigger_rules(self) -> None:
         text = VALID + "# pull_request_target and self-hosted and secrets.X are forbidden\n"
         self.assertEqual(lint_workflows.lint_text(text), [])
