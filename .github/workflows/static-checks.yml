@@ -1,0 +1,201 @@
+name: static-checks
+
+# Phase-1 static checks for pull requests. Required through the organisation ruleset
+# `workflows` rule (pinned by full SHA) or, in fallback mode, called from each repository's
+# templates/github/callers/static-checks.yml. The PR head is checked out as data under `pr/`.
+# Only hub scripts fetched under `hub/` at HUB_SCRIPTS_SHA are ever executed.
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions: {}
+
+env:
+  # Set through an ordinary PR, only after the scripts commit is on the published default
+  # branch, and then update the organisation ruleset's workflow pin. While the placeholder
+  # stands, every job fails closed in its first step.
+  HUB_SCRIPTS_SHA: "0000000000000000000000000000000000000000"
+
+jobs:
+  unicode:
+    name: static-checks-unicode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require a pinned hub scripts commit
+        run: |
+          if [ "$HUB_SCRIPTS_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "FAIL hub-scripts: HUB_SCRIPTS_SHA not set"
+            exit 1
+          fi
+      - name: Check out the pull request head as data
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the hub scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: samata-ml/workflow
+          ref: ${{ env.HUB_SCRIPTS_SHA }}
+          path: hub
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13.1"
+      - name: Check hidden Unicode
+        working-directory: pr
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 ../hub/templates/github/static_check.py unicode --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  pins:
+    name: static-checks-pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require a pinned hub scripts commit
+        run: |
+          if [ "$HUB_SCRIPTS_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "FAIL hub-scripts: HUB_SCRIPTS_SHA not set"
+            exit 1
+          fi
+      - name: Check out the pull request head as data
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the hub scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: samata-ml/workflow
+          ref: ${{ env.HUB_SCRIPTS_SHA }}
+          path: hub
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13.1"
+      - name: Check immutable pins
+        working-directory: pr
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 ../hub/templates/github/static_check.py pins --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  zizmor:
+    name: static-checks-zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Require a pinned hub scripts commit
+        run: |
+          if [ "$HUB_SCRIPTS_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "FAIL hub-scripts: HUB_SCRIPTS_SHA not set"
+            exit 1
+          fi
+      - name: Check out the pull request head as data
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the hub scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: samata-ml/workflow
+          ref: ${{ env.HUB_SCRIPTS_SHA }}
+          path: hub
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13.1"
+      - name: Install the pinned zizmor from the hub scripts checkout
+        run: pip install --no-input --require-hashes --only-binary :all: -r hub/templates/github/requirements-static.txt
+      - name: Audit changed workflows with zizmor
+        working-directory: pr
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 ../hub/templates/github/static_check.py zizmor --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  dco:
+    name: static-checks-dco
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Require a pinned hub scripts commit
+        run: |
+          if [ "$HUB_SCRIPTS_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "FAIL hub-scripts: HUB_SCRIPTS_SHA not set"
+            exit 1
+          fi
+      - name: Check out the pull request head as data
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check out the hub scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: samata-ml/workflow
+          ref: ${{ env.HUB_SCRIPTS_SHA }}
+          path: hub
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13.1"
+      - name: Collect merge-commit verification and the base MAINTAINERS list
+        working-directory: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if git cat-file -e "$BASE_SHA:.github/MAINTAINERS" 2>/dev/null; then
+            git show "$BASE_SHA:.github/MAINTAINERS" > "$RUNNER_TEMP/MAINTAINERS"
+          else
+            : > "$RUNNER_TEMP/MAINTAINERS.missing"
+          fi
+          : > "$RUNNER_TEMP/merges.jsonl"
+          for sha in $(git rev-list --merges "$BASE_SHA..$HEAD_SHA"); do
+            gh api "repos/$REPO/commits/$sha" \
+              --jq '{(.sha): {verified: .commit.verification.verified, committer_email: .commit.committer.email}}' \
+              >> "$RUNNER_TEMP/merges.jsonl"
+          done
+          jq -s 'add // {}' "$RUNNER_TEMP/merges.jsonl" > "$RUNNER_TEMP/merges.json"
+      - name: Check the DCO sign-off
+        working-directory: pr
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          OPENER: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          maintainers=-
+          if [ -f "$RUNNER_TEMP/MAINTAINERS" ]; then maintainers="$RUNNER_TEMP/MAINTAINERS"; fi
+          python3 ../hub/templates/github/dco_check.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --opener "$OPENER" \
+            --maintainers "$maintainers" --merge-verification "$RUNNER_TEMP/merges.json"

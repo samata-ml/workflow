@@ -1,0 +1,17 @@
+# Fallback mode only: copy to .github/workflows/static-checks.yml when the organisation
+# `workflows` ruleset rule is unavailable. Replace the all-zero placeholder SHA with a
+# published commit of samata-ml/workflow whose .github/workflows/static-checks.yml has
+# HUB_SCRIPTS_SHA set. GitHub reports the called jobs as `hub / static-checks-unicode`,
+# `hub / static-checks-pins`, `hub / static-checks-zizmor` and `hub / static-checks-dco`.
+name: static-checks
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  hub:
+    permissions:
+      contents: read
+    uses: samata-ml/workflow/.github/workflows/static-checks.yml@0000000000000000000000000000000000000000
