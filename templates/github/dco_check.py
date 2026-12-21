@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -27,8 +28,9 @@ from pathlib import Path
 
 GIT_TIMEOUT = 120
 WEB_FLOW_EMAIL = "noreply@github.com"
-FIELD = "\x1f"
-RECORD = "\x1e"
+NUL = "\x00"
+COMMIT_FIELDS = 6
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 class InputError(Exception):
@@ -113,15 +115,24 @@ def load_merge_verification(source: str | None) -> dict[str, dict]:
 
 
 def list_commits(base: str, head: str) -> list[Commit]:
-    fmt = FIELD.join(["%H", "%P", "%an", "%ae", "%ce", "%B"]) + RECORD
+    # Git rejects NUL in identities and ref data, so NUL cannot be forged by an author name
+    # or email the way U+001F/U+001E can. Every record is exactly COMMIT_FIELDS NUL-terminated
+    # fields; anything else is an input error rather than a guess.
+    fmt = "%H%x00%P%x00%an%x00%ae%x00%ce%x00%B%x00"
     out = run_git("log", "--no-color", f"--format={fmt}", "--end-of-options", f"{base}..{head}")
+    tokens = out.split(NUL)
+    if tokens and not tokens[-1].strip():
+        tokens.pop()
+    if len(tokens) % COMMIT_FIELDS:
+        raise InputError("git log output is malformed: unexpected field count")
     commits: list[Commit] = []
-    for record in out.split(RECORD):
-        record = record.lstrip("\n")
-        if not record.strip():
-            continue
-        sha, parents, name, email, committer, message = record.split(FIELD, 5)
-        commits.append(Commit(sha, tuple(parents.split()), name, email, committer, message))
+    for i in range(0, len(tokens), COMMIT_FIELDS):
+        sha, parents, name, email, committer, message = tokens[i : i + COMMIT_FIELDS]
+        sha = sha.lstrip("\n")
+        parent_list = parents.split()
+        if not SHA_RE.fullmatch(sha) or not all(SHA_RE.fullmatch(p) for p in parent_list):
+            raise InputError("git log output is malformed: bad commit or parent id")
+        commits.append(Commit(sha, tuple(parent_list), name, email, committer, message))
     return commits
 
 

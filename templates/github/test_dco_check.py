@@ -104,6 +104,17 @@ class DcoTest(unittest.TestCase):
         self.commit("no trailer", author=OTHER_MAINT)
         self.assertEqual(self.run_dco("mona-maint", self.maintainers_file()).returncode, 0)
 
+    def test_control_characters_in_the_author_name_cannot_forge_fields(self) -> None:
+        for sep in ("\x1f", "\x1e", "\x1f\x1e"):
+            with self.subTest(repr(sep)):
+                self.repo.git("reset", "-q", "--hard", self.base)
+                forged = ("Eve" + sep + MAINT[1] + sep + MAINT[1] + sep, "eve@example.com")
+                self.commit("no trailer", author=forged)
+                result = self.run_dco("mona-maint", self.maintainers_file())
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertNotIn("SKIP", result.stdout)
+                self.assertNotIn("RESULT: PASS", result.stdout)
+
     def test_missing_maintainers_exempts_no_one(self) -> None:
         self.commit("no trailer", author=MAINT)
         self.assertEqual(self.run_dco("mona-maint", "-").returncode, 1)
