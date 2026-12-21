@@ -37,7 +37,7 @@
 ## Required reading
 
 - [Dev Container migration](dev-container-migration.md) and its reviewed distribution handoff. Its handoff gates only the image release. Partial validator work establishes neither a native build nor a verified handoff.
-- [Governance bootstrap](governance-repository-bootstrap.md), [PR/CI plan](github-pull-requests-and-ci.md) and V1 cut.
+- [Governance bootstrap](governance-repository-bootstrap.md), [PR/CI plan](archive/github-pull-requests-and-ci.md) and V1 cut.
 
 ## Codebase context
 

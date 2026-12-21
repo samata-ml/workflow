@@ -44,7 +44,7 @@
 
 ## Required reading
 
-- [Governance pin](governance-repository-bootstrap.md), [PR verification](github-pull-requests-and-ci.md), [community files](community-health-templates.md) and V1 cut.
+- [Governance pin](governance-repository-bootstrap.md), [PR verification](archive/github-pull-requests-and-ci.md), [community files](community-health-templates.md) and V1 cut.
 - [Workflow guide](../../docs/WORKFLOW.md) for request outcomes and protected citation relocation.
 
 ## Codebase context
