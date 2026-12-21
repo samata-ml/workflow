@@ -13,6 +13,9 @@ from urllib.parse import unquote
 
 ALLOWLIST = "templates/public-release/scan-allowlist.json"
 ALLOWLISTABLE = {"citation", "archive-link"}
+# Plan and request closure moves finished documents into these lifecycle archives
+# and repoints links at them, so links into them are expected, not stale.
+LIFECYCLE_ARCHIVES = ("specification/plans/archive/", "specification/requests/archive/")
 
 SECRETS = (
     ("GitHub or npm token", re.compile(r"(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|npm_)\w{20,}")),
@@ -73,6 +76,14 @@ def link_targets(line: str, in_code_span_free: bool) -> list[str]:
 
 def target_path(target: str) -> str:
     return unquote(re.split(r"[#?]", target, maxsplit=1)[0])
+
+
+def in_lifecycle_archive(root: Path, directory: Path, link: str) -> bool:
+    base = root if link.startswith("/") else directory
+    resolved = Path(os.path.normpath(base / link.lstrip("/")))
+    if not resolved.is_relative_to(root):
+        return False
+    return resolved.relative_to(root).as_posix().startswith(LIFECYCLE_ARCHIVES)
 
 
 def load_allowlist(root: Path) -> tuple[set[tuple[str, int, str]], list[Finding]]:
@@ -163,7 +174,10 @@ def scan_root(root: Path, private_paths: list[str] | None = None) -> list[Findin
                     elif marker.group(1).startswith(fence):
                         fence = ""
                 for target in link_targets(line, False):
-                    if "archive" in target_path(target).split("/")[:-1]:
+                    link = target_path(target)
+                    if "archive" in link.split("/")[:-1] and not in_lifecycle_archive(
+                        root, directory, link
+                    ):
                         report("archive-link", f"link into an archive: {target}")
                 if fence or marker:
                     continue

@@ -143,6 +143,14 @@ class ScanRootTests(unittest.TestCase):
         self.write("docs/a.md", "```\n[Gone](missing.md)\n```\n`[Gone](missing.md)`\n[Top](#top)\n")
         self.assertEqual(self.scan(), [])
 
+    def test_links_into_lifecycle_archives_are_not_archive_links(self):
+        self.write("specification/plans/archive/done.md", "done\n")
+        self.write("docs/a.md", "[Done](../specification/plans/archive/done.md#top)\n")
+        self.write("specification/plans/README.md", "[Done](archive/done.md)\n")
+        self.assertEqual(self.scan(), [])
+        self.write("docs/a.md", "[Gone](../specification/plans/archive/gone.md)\n")
+        self.only("broken-link", "docs/a.md", 1)
+
     def test_allowlist_exempts_only_exact_citation_and_archive_entries(self):
         citation = "workflow@" + "0123456789abcdef" * 2 + "01234567"
         self.write("docs/a.md", f"x\n{citation}\n")
