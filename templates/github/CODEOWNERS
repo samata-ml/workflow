@@ -1,0 +1,19 @@
+# Check surface: changes here need a code-owner review (see docs/repository-settings-baseline.md Part C).
+# Replace @OWNER with the maintainer's login. Owning every test path also covers test deletion.
+/.github/ @OWNER
+/AGENTS.md @OWNER
+/CLAUDE.md @OWNER
+/.mcp.json @OWNER
+/.claude/ @OWNER
+/.codex/ @OWNER
+/.gemini/ @OWNER
+/package.json @OWNER
+/package-lock.json @OWNER
+/.githooks/ @OWNER
+/templates/ @OWNER
+/global-skills/ @OWNER
+/scripts/ @OWNER
+test_*.py @OWNER
+*.test.* @OWNER
+tests/ @OWNER
+test/ @OWNER

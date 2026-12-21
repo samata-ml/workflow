@@ -11,6 +11,7 @@
 - `bun run git:sync <target>`, `bun run git:land <target>`, `bun run git:status`, `bun run git:release`, `bun run git:tidy`
 - `bun run skills:test`
 - `bun run release:test`, `release:rehearse`, `release:scan`
+- `bun run github:test`, `bun run github:verify <command>`
 - `bun run format`, `format:check` (maintainer/CI/baseline only)
 - `bun run verify`
 - `date -u '+%Y-%m-%dT%H:%M:%SZ'`

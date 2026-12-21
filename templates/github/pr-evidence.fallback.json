@@ -1,0 +1,11 @@
+{
+	"version": 1,
+	"required_checks": [
+		"verify",
+		"hub / static-checks-unicode",
+		"hub / static-checks-pins",
+		"hub / static-checks-zizmor",
+		"hub / static-checks-dco"
+	],
+	"optional_checks": []
+}

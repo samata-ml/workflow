@@ -1,0 +1,19 @@
+# Check surface: changes here need a code-owner review (see docs/repository-settings-baseline.md Part C).
+# Owning every test path also covers test deletion.
+/.github/ @alexduncan
+/AGENTS.md @alexduncan
+/CLAUDE.md @alexduncan
+/.mcp.json @alexduncan
+/.claude/ @alexduncan
+/.codex/ @alexduncan
+/.gemini/ @alexduncan
+/package.json @alexduncan
+/package-lock.json @alexduncan
+/.githooks/ @alexduncan
+/templates/ @alexduncan
+/global-skills/ @alexduncan
+/scripts/ @alexduncan
+test_*.py @alexduncan
+*.test.* @alexduncan
+tests/ @alexduncan
+test/ @alexduncan

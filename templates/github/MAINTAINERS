@@ -1,0 +1,5 @@
+# Maintainers for DCO exemption and code-owner review records.
+# One line per maintainer: <github-login> <email> [<email> ...], separated by single spaces.
+# List every email the maintainer commits under. The file is read from the PR's base commit.
+# A missing file at the base commit exempts no one.
+# TODO(maintainer): <github-login> <email> [<email> ...]

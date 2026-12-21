@@ -283,3 +283,39 @@ Repeat `--command` as needed. Inspect and explicitly stage the printed `.inherit
 If the base or approval identity changes, or evidence origins compete or become stale, the maintainer records a new decision with one `--supersede <digest>` for every current decision head; a fresh independent verifier then records a new attestation. Never edit or remove old evidence. A different OID after a rebase or cherry-pick needs its own decision and attestation. Once the exact commit is on literal `main`, its historical evidence remains validated but no longer grants an exception. These repository-local records follow the local-writer trust model and are not cryptographic identity proof.
 
 Publish workflow changes under the [pinned publication procedure](#corrections-archives-and-in-flight-branches) when applicable, and seek the separate [integration approval](#what-agents-do-with-git-and-what-you-do) for the consumer plan. Neither this evidence nor workflow publication approves integration.
+
+## Pull requests and merge evidence
+
+Public repositories merge ordinary GitHub pull requests as merge commits only. The merge commit message carries the evidence as its final paragraph, so it survives branch deletion and any fresh clone can check it with no network access or token. The private `git:land` lane is unchanged.
+
+**Author the evidence.** Write the paragraph below in a file, keys in this order, values without `@` prefixes. At least one `Review:` and one `Check:` line are required. `Check:` rows are `<name> PASS <url>`, `<name> FAIL <url>` or `<name> NOT RUN: <reason>`, and a `NOT RUN` row needs a reason. Check names may contain spaces and `/`, such as `hub / static-checks-dco`. Required and optional check names come from `.github/pr-evidence.json` at the base commit.
+
+```text
+PR-Evidence: v1
+Repository: <owner>/<repo>
+Pull-Request: <number>
+Issue: #<number> | none
+Plan: <repository-relative plan path> <verified hash> | none
+Base: <base sha>
+Head: <head sha>
+Governance-Pin: <governance commit> | not yet adopted
+Review: <agent product> (<model>) at <head sha>
+Code-Owner-Review: approved by <login> | bypassed by <login>: <reason> | not required
+Check: <name> PASS <url>
+```
+
+**Check before merging.** Run `bun run github:verify candidate --base <base sha> --head <head sha> --evidence <file>` in a clone that has both commits. It checks the grammar, that the base is an ancestor of the head (an up-to-date branch), that every `Review:` is at the head, the check rows against `.github/pr-evidence.json` at the base, the governance pin, the code-owner review record and, when `Plan:` is set, the plan hash, commit subjects and scopes.
+
+**Merge.** The maintainer merges with the exact head they reviewed, and the evidence file becomes the commit body:
+
+```sh
+gh pr merge <number> --merge --match-head-commit <head sha> --body-file <evidence file>
+```
+
+**Verify afterwards.** From a fresh clone, `bun run github:verify merge <merge sha> [--ref main]` checks one merge commit, and `bun run github:verify history --since <activation sha> [--ref main]` checks every first-parent commit after the activation commit. Both read local Git objects only. Exit 0 is a pass, 1 a verification failure and 2 a usage or input error. Git 2.38 or later is required.
+
+**Re-review.** If the base or head moves after the evidence is written (a push, or the base branch advances and the branch is updated), the evidence is stale: re-run the review, write new evidence and check the candidate again. GitHub's "Update branch" merges are accepted when they only bring in base-branch history through a clean merge.
+
+**Code-owner bypass.** A maintainer who bypasses the `code-owners` ruleset on their own pull request records `Code-Owner-Review: bypassed by <login>: <reason>`. GitHub logs the bypass, and the verifier checks only that the login is listed in `.github/MAINTAINERS` at the base commit.
+
+**Bootstrap exception.** The commit that first adds `.github/pr-evidence.json`, `.github/MAINTAINERS` and the verifier cannot carry evidence about itself. `history --since <activation sha>` starts after that activation commit.

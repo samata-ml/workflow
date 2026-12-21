@@ -97,6 +97,36 @@ class ScanRootTests(unittest.TestCase):
         self.write("a.md", "version pkg@1.2.3 and user@example.test\n")
         self.assertEqual(self.scan(), [])
 
+    def test_full_sha_uses_pins_are_exempt_in_yaml_only(self):
+        sha = "0123456789abcdef" * 2 + "01234567"
+        plain = "owner/repo@" + sha
+        reusable = "owner/repo/.github/workflows/x.yml@" + sha
+        lines = [
+            f"      uses: {plain}",
+            f"  - uses: {reusable}",
+            f"uses: '{plain}'",
+            f'uses: "{reusable}"',
+            f"      - uses: {plain}  # v1.2.3",
+        ]
+        for name in ("a.yml", "b.yaml"):
+            self.write(name, "\n".join(lines) + "\n")
+        self.assertEqual(self.scan(), [])
+        self.write("a.yml", f"uses: {plain}  # also other/thing@" + sha + "\n")
+        self.only("citation", "a.yml", 1)
+        self.write("a.yml", "uses: owner/repo@" + sha[:7] + "\n")
+        self.only("citation", "a.yml", 1)
+        self.write("a.yml", "uses: owner/repo@" + sha.upper() + "\n")
+        self.only("citation", "a.yml", 1)
+        self.write("a.yml", f"run: echo {plain}\n")
+        self.only("citation", "a.yml", 1)
+        self.write("a.yml", "uses: owner/repo@v4\n")
+        self.assertEqual(self.scan(), [])
+        self.write("a.yml", "ok\n")
+        for name in ("a.py", "a.md"):
+            self.write(name, f"uses: {plain}\n")
+            self.only("citation", name, 1)
+            (self.root / name).unlink()
+
     def test_archive_and_broken_links_apply_to_markdown_only(self):
         self.write("docs/a.md", "[Old](../plans/archive/old.md)\n")
         self.write("plans/archive/old.md", "old\n")
