@@ -201,9 +201,9 @@ Each prints one `PASS|FAIL <check>: <detail>` line and then `RESULT: PASS|FAIL`;
 
 ## Verification and definition of done
 
-- [ ] All task acceptance criteria are met, and `bun run verify` and `bun run plans:check` pass.
-- [ ] Every item under _Specification changes_ is ticked and matches delivered behaviour. No unintended paths changed.
-- [ ] Before closure, the `specification/HUMAN.md` rehearsal item has the maintainer's evidence rows with every observed result matching the expected one; a mismatch becomes a review fix.
+- [x] All task acceptance criteria are met, and `bun run verify` and `bun run plans:check` pass.
+- [x] Every item under _Specification changes_ is ticked and matches delivered behaviour. No unintended paths changed.
+- [x] Before closure, the `specification/HUMAN.md` rehearsal item has the maintainer's evidence rows with every observed result matching the expected one; a mismatch becomes a review fix.
 - [x] No setting is applied to a live repository by an agent.
 
 ## Risks and open questions
