@@ -136,7 +136,7 @@ def run_script(
     """Run a hub script as a CLI inside `repo`."""
     return subprocess.run(
         [sys.executable, str(HERE / name), *args],
-        cwd=repo.path,
+        cwd=getattr(repo, "path", repo),
         capture_output=True,
         text=True,
         env={**os.environ, **ENV_BASE},

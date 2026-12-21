@@ -1,6 +1,6 @@
 # GitHub pull request verification and integration evidence
 
-**Status:** ready | **Updated:** 2026-12-20T23:23:32Z
+**Status:** ready | **Updated:** 2026-12-21T00:31:48Z
 **Authors:** Claude Code (claude-opus-5-5), Codex (GPT-6), Claude Code (claude-sonnet-5-5) | **Created:** 2026-11-15T13:42:27Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-20T21:12:15Z | **Verification:** approved
 **Verified hash:** sha256:45fc0ef7314e4312f98cef63b78ff97153c1b2321bffad95199f6534a990cd28
@@ -138,9 +138,9 @@ Each prints one `PASS|FAIL <check>: <detail>` line and then `RESULT: PASS|FAIL`;
 
 ## Specification changes
 
-- [ ] `specification/README.md` links the pull request and merge-evidence section of `docs/WORKFLOW.md` and keeps its existing index and citations.
-- [ ] `docs/repository-settings-baseline.md` Part C states the `pr-checks` and `code-owners` rulesets, merge-commit-only merging, `.github/MAINTAINERS`, `.github/pr-evidence.json`, the static-check mode in force (ruleset or fallback), the pinned `zizmor` version, the `HUB_SCRIPTS_SHA` and ruleset-pin sequence, and the requirement that the hub repository be public or have Actions access granted to the organisation's repositories, so ruleset-required workflows can be read.
-- [ ] `specification/HUMAN.md` holds the item "PR/CI rehearsal (github-pull-requests-and-ci)" with the evidence form below.
+- [x] `specification/README.md` links the pull request and merge-evidence section of `docs/WORKFLOW.md` and keeps its existing index and citations.
+- [x] `docs/repository-settings-baseline.md` Part C states the `pr-checks` and `code-owners` rulesets, merge-commit-only merging, `.github/MAINTAINERS`, `.github/pr-evidence.json`, the static-check mode in force (ruleset or fallback), the pinned `zizmor` version, the `HUB_SCRIPTS_SHA` and ruleset-pin sequence, and the requirement that the hub repository be public or have Actions access granted to the organisation's repositories, so ruleset-required workflows can be read.
+- [x] `specification/HUMAN.md` holds the item "PR/CI rehearsal (github-pull-requests-and-ci)" with the evidence form below.
 
 ## Implementation tasks
 
@@ -190,21 +190,21 @@ Each prints one `PASS|FAIL <check>: <detail>` line and then `RESULT: PASS|FAIL`;
 - **Must not touch:** `global-skills/`, `templates/public-release/`, `.github/`, `specification/plans/archive/`, `specification/plans/fix-authorisations/`
 - **Implementation:** Implement `templates/github/evidence.py` (the grammar parser) and `templates/github/verify_merge.py` to the interfaces and rules above. Import `subject_pattern` from `global-skills/verify-implementation/scripts/fix_provenance.py` `scope_rules` from `global-skills/verify-plan/scripts/plan_structure.py` and `path_matches` from `global-skills/implement/scripts/task_gate.py` by path, without changing them; `check_scope` is not called, because it reads the live worktree. The required runtime is Git 2.38 or later, for `merge-tree --write-tree`; the verifier exits 2 with a clear message on older Git. Register `github:verify` in `package.json` and AGENTS.md. Add a "Pull requests and merge evidence" section to `docs/WORKFLOW.md` covering: evidence authoring, `candidate` before merge, the exact `gh pr merge` command, reverifying with `merge` or `history` from a fresh clone, re-review when base or head moves, the bypass record, and the activation-commit bootstrap exception. Link that section from `specification/README.md`. Cite SCRIPT-02, 03, 05, 06 and 07; SCRIPT-01 is met by the standard library only; SCRIPT-04 is N/A.
 - **Acceptance criteria:**
-  - [ ] In a replayable temporary Git fixture with a bare origin, a merge carrying valid evidence passes `merge` and `history` from a fresh clone after its head branch is deleted.
-  - [ ] Each of these fails with exit 1: wrong first or second parent, merge not on first-parent history, merge tree differing from head, base not an ancestor of head, stale `Review:` SHA, a required check `FAIL` or `NOT RUN`, a missing, duplicate or unlisted row, `NOT RUN` without a reason, a governance pin mismatch or `not yet adopted` while the lock exists, an unlisted approver, `approved by` with no `MAINTAINERS` at base, a missing or malformed `pr-evidence.json` at base, `not required` while a code-owned path changed, a single-parent commit with a wrong subject, a `T{n}` commit touching its task's or the plan-wide Must not touch path, an unknown task ID, a merge in `Base..Head` whose second parent is not reachable from `Base`, a merge whose tree differs from the clean `merge-tree` result, and a direct or rewritten commit under `history`.
-  - [ ] A clean "Update branch" style merge (second parent reachable from `Base`, tree equal to the clean merge) inside `Base..Head` passes without a subject or scope check. A `T{n}` commit touching a path outside Likely files that is not denied passes with a `WARN scope` line. `Check:` rows whose names contain spaces and `/` parse correctly for `PASS`, `FAIL` and `NOT RUN`.
-  - [ ] A repository without `governance.lock.json` at head passes with `not yet adopted`; an optional check `NOT RUN` with a reason passes.
-  - [ ] Unknown objects and unreadable files exit 2. No test uses the network.
-  - [ ] `test_task_gate.py`, `test_close_plan.py` and `test_fix_provenance.py` pass unchanged.
+  - [x] In a replayable temporary Git fixture with a bare origin, a merge carrying valid evidence passes `merge` and `history` from a fresh clone after its head branch is deleted.
+  - [x] Each of these fails with exit 1: wrong first or second parent, merge not on first-parent history, merge tree differing from head, base not an ancestor of head, stale `Review:` SHA, a required check `FAIL` or `NOT RUN`, a missing, duplicate or unlisted row, `NOT RUN` without a reason, a governance pin mismatch or `not yet adopted` while the lock exists, an unlisted approver, `approved by` with no `MAINTAINERS` at base, a missing or malformed `pr-evidence.json` at base, `not required` while a code-owned path changed, a single-parent commit with a wrong subject, a `T{n}` commit touching its task's or the plan-wide Must not touch path, an unknown task ID, a merge in `Base..Head` whose second parent is not reachable from `Base`, a merge whose tree differs from the clean `merge-tree` result, and a direct or rewritten commit under `history`.
+  - [x] A clean "Update branch" style merge (second parent reachable from `Base`, tree equal to the clean merge) inside `Base..Head` passes without a subject or scope check. A `T{n}` commit touching a path outside Likely files that is not denied passes with a `WARN scope` line. `Check:` rows whose names contain spaces and `/` parse correctly for `PASS`, `FAIL` and `NOT RUN`.
+  - [x] A repository without `governance.lock.json` at head passes with `not yet adopted`; an optional check `NOT RUN` with a reason passes.
+  - [x] Unknown objects and unreadable files exit 2. No test uses the network.
+  - [x] `test_task_gate.py`, `test_close_plan.py` and `test_fix_provenance.py` pass unchanged.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-21T00:31:48Z)
 
 ## Verification and definition of done
 
 - [ ] All task acceptance criteria are met, and `bun run verify` and `bun run plans:check` pass.
 - [ ] Every item under _Specification changes_ is ticked and matches delivered behaviour. No unintended paths changed.
 - [ ] Before closure, the `specification/HUMAN.md` rehearsal item has the maintainer's evidence rows with every observed result matching the expected one; a mismatch becomes a review fix.
-- [ ] No setting is applied to a live repository by an agent.
+- [x] No setting is applied to a live repository by an agent.
 
 ## Risks and open questions
 
