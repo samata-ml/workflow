@@ -2,7 +2,7 @@
 	"entries": [
 		{
 			"file": "docs/WORKFLOW.md",
-			"line": 245,
+			"line": 257,
 			"scan": "citation",
 			"reason": "Illustrative evidence example with a placeholder digest, not a citation of a private commit."
 		}

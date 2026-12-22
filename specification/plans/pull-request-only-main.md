@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T20:49:41Z
+**Status:** ready | **Updated:** 2026-12-22T21:08:19Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -173,12 +173,12 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
 
 ## Specification changes
 
-- [ ] `docs/WORKFLOW.md` § What agents do with Git, and what you do states both lanes, how a repository declares the pull-request lane, the maintainer's push/PR/merge jobs and the post-merge `git -C <primary checkout> pull --ff-only origin main` (needed because `git:sync main` rebases onto local `main`), and that ancestry through the merge commit proves integration with no log.
-- [ ] `docs/WORKFLOW.md` § Pull requests and merge evidence replaces "The private `git:land` lane is unchanged" with the lane rule. It states the `Check:` URL rule and that closure happens on `plan/<slug>` before the PR.
-- [ ] `docs/repository-settings-baseline.md` Part C records the run that GitHub reported for `static-checks` before and after retargeting (PR #4 and PR #5), with no duplicate runs, and points to the `Check:` URL rule.
-- [ ] `AGENTS.md` § Git workflow (Target branch, Land, Integration, Clean-up) is lane-aware.
-- [ ] `docs/WORKFLOW.md` § The plan lifecycle and § What agents do with Git state that in the pull-request lane `plan/<slug>` exists from authoring and every phase targets it. They also state that a plan reaches `main` in one pull request after closure.
-- [ ] `docs/WORKFLOW.md` § Corrections, archives and in-flight branches states the pull-request-lane use of `--refresh-from-main`: why (strict `pr-checks`), who runs it (the maintainer), when, the four-step handoff, that `github:verify candidate` accepts the merge as an update merge, and that re-review follows. It also states the index auto-reconciliation and the R{n} code-conflict route, and that `implement` never merges `main` for a T task. The existing refresh text for older workflow plans stays.
+- [x] `docs/WORKFLOW.md` § What agents do with Git, and what you do states both lanes, how a repository declares the pull-request lane, the maintainer's push/PR/merge jobs and the post-merge `git -C <primary checkout> pull --ff-only origin main` (needed because `git:sync main` rebases onto local `main`), and that ancestry through the merge commit proves integration with no log.
+- [x] `docs/WORKFLOW.md` § Pull requests and merge evidence replaces "The private `git:land` lane is unchanged" with the lane rule. It states the `Check:` URL rule and that closure happens on `plan/<slug>` before the PR.
+- [x] `docs/repository-settings-baseline.md` Part C records the run that GitHub reported for `static-checks` before and after retargeting (PR #4 and PR #5), with no duplicate runs, and points to the `Check:` URL rule.
+- [x] `AGENTS.md` § Git workflow (Target branch, Land, Integration, Clean-up) is lane-aware.
+- [x] `docs/WORKFLOW.md` § The plan lifecycle and § What agents do with Git state that in the pull-request lane `plan/<slug>` exists from authoring and every phase targets it. They also state that a plan reaches `main` in one pull request after closure.
+- [x] `docs/WORKFLOW.md` § Corrections, archives and in-flight branches states the pull-request-lane use of `--refresh-from-main`: why (strict `pr-checks`), who runs it (the maintainer), when, the four-step handoff, that `github:verify candidate` accepts the merge as an update merge, and that re-review follows. It also states the index auto-reconciliation and the R{n} code-conflict route, and that `implement` never merges `main` for a T task. The existing refresh text for older workflow plans stays.
 
 ## Implementation tasks
 
@@ -286,13 +286,13 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - Apply the Specification changes items for the lane rule, the plan branch from authoring, closure timing and refresh.
     - Add the maintainer jobs: push, open the PR, merge with evidence, then `git -C <primary checkout> pull --ff-only origin main`, with the reason that `git:sync main` rebases onto local `main`.
 - **Acceptance criteria:**
-  - [ ] Every file above names the lane test or links to the WORKFLOW section that does. None tells an agent in the pull-request lane to run `git:land main`, to ask for `--maintainer-approved` for a land on `main`, or to target `main` for plan work.
-  - [ ] A plan's `NEXT:` lines in the pull-request lane name phases that sync to `plan/<slug>`.
-  - [ ] Private-lane instructions keep their meaning.
-  - [ ] `test_workflow_pointers.py` passes with the budgets unchanged, and `AGENTS.md` is at most 13000 bytes.
-  - [ ] `bun run verify` passes, including `test_each_allowlist_entry_is_needed` on the real root.
+  - [x] Every file above names the lane test or links to the WORKFLOW section that does. None tells an agent in the pull-request lane to run `git:land main`, to ask for `--maintainer-approved` for a land on `main`, or to target `main` for plan work.
+  - [x] A plan's `NEXT:` lines in the pull-request lane name phases that sync to `plan/<slug>`.
+  - [x] Private-lane instructions keep their meaning.
+  - [x] `test_workflow_pointers.py` passes with the budgets unchanged, and `AGENTS.md` is at most 13000 bytes.
+  - [x] `bun run verify` passes, including `test_each_allowlist_entry_is_needed` on the real root.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T21:08:19Z)
 
 ### T5 — Part C run record and Check URL rule
 
