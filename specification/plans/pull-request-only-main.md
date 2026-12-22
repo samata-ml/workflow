@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T19:34:40Z
+**Status:** ready | **Updated:** 2026-12-22T19:53:24Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -308,11 +308,11 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - `static-checks-*` `Check:` rows cite the job URL of the run GitHub reports on the PR head, which in ruleset mode is the required copy.
   - **`docs/WORKFLOW.md` § Pull requests and merge evidence:** add the `Check:` URL rule under "Author the evidence", linking to that bullet.
 - **Acceptance criteria:**
-  - [ ] Both documents state the URL form `https://github.com/<owner>/<repo>/actions/runs/<run id>/job/<job id>`, the run-on-`Head` requirement and the ruleset-mode source of `static-checks-*` rows.
-  - [ ] The PR #4 and PR #5 facts match the merge messages of `768d5b7` and `33417e7`.
-  - [ ] `bun run verify` passes, so the root scan accepts the new links and run IDs.
+  - [x] Both documents state the URL form `https://github.com/<owner>/<repo>/actions/runs/<run id>/job/<job id>`, the run-on-`Head` requirement and the ruleset-mode source of `static-checks-*` rows.
+  - [x] The PR #4 and PR #5 facts match the merge messages of `768d5b7` and `33417e7`.
+  - [x] `bun run verify` passes, so the root scan accepts the new links and run IDs.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T19:53:24Z)
 
 ### T6 — Index reconciliation in refresh and the verifier, with an end-to-end refresh test
 

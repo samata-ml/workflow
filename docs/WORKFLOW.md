@@ -304,6 +304,8 @@ Code-Owner-Review: approved by <login> | bypassed by <login>: <reason> | not req
 Check: <name> PASS <url>
 ```
 
+**Check URL rule.** A `Check:` row cites the job URL `https://github.com/<owner>/<repo>/actions/runs/<run id>/job/<job id>` of the run on `Head` that GitHub reports for that check on the pull request. In ruleset mode, the `static-checks-*` rows cite the run of the organisation's required workflow, which the Actions sidebar lists under `actions/required_workflows/<id>`. They never cite a workflow page or a run on another commit. The [observed runs](repository-settings-baseline.md#pull-request-and-ci-rulesets) of PR #4 and PR #5 show the difference.
+
 **Check before merging.** Run `bun run github:verify candidate --base <base sha> --head <head sha> --evidence <file>` in a clone that has both commits. It checks the grammar, that the base is an ancestor of the head (an up-to-date branch), that every `Review:` is at the head, the check rows against `.github/pr-evidence.json` at the base, the governance pin, the code-owner review record and, when `Plan:` is set, the plan hash, commit subjects and scopes.
 
 **Merge.** The maintainer merges with the exact head they reviewed, and the evidence file becomes the commit body:
