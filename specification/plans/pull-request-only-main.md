@@ -1,9 +1,9 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready-for-review | **Updated:** 2026-12-22T16:00:08Z
+**Status:** ready | **Updated:** 2026-12-22T16:05:42Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
-**Verified hash:** —
+**Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
+**Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
 **Implementation verified by:** — | **Implementation verified:** —
 
 **History:** [history/pull-request-only-main.md](history/pull-request-only-main.md)
