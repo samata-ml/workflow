@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready-for-review | **Updated:** 2026-12-22T15:59:36Z
+**Status:** ready-for-review | **Updated:** 2026-12-22T16:00:08Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** — | **Verified:** — | **Verification:** pending
 **Verified hash:** —
@@ -354,7 +354,7 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - Use a fixture plan in `implemented` whose plan-wide **Must not touch:** is `` `locked.txt` ``.
     - Make `main` and the plan branch each edit the same line of `src.txt` and of `other.txt`.
     - Assert that refresh is `BLOCKED` and names both paths.
-    - Add ``- [ ] **R1** \``src.txt\` \`main-conflict\` — …``and``- [ ] **R2** \`other.txt\` \`main-conflict\` — …``in a``{slug} review:` commit.
+    - In a `{slug} review:` commit, add two entries in the shape from § Conflict handling: R1 with path `src.txt` and R2 with path `other.txt`, both with symbol `main-conflict`.
     - In a session synced to `plan/<slug>`, run `git merge --no-ff --no-commit main` and resolve both files.
     - Run `task_gate` check-scope for R1 (`SCOPE OK`, no warning for `other.txt`) and `--complete` for R1 and R2.
     - Commit `{slug} R1: resolve conflicts with main`.
