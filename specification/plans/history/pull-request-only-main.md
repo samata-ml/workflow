@@ -4,9 +4,10 @@
 
 ## Implementation and verification log
 
-| When (UTC) | Task | Agent (model) | Outcome / commands / evidence |
-| ---------- | ---- | ------------- | ----------------------------- |
-| —          | —    | —             | Not started                   |
+| When (UTC)           | Task | Agent (model)                   | Outcome / commands / evidence                                                                                                                                                                                                                                                                                                                |
+| -------------------- | ---- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| —                    | —    | —                               | Not started                                                                                                                                                                                                                                                                                                                                  |
+| 2026-12-22T17:22:54Z | T1   | Claude Code (Claude Sonnet 5.5) | Observed bun run verify exit 0 at 2026-12-22T17:21:49Z (test counts unavailable). bun run verify via --verify T1 passed; 13 new tests in test_git_land.py (PullRequestLaneTests, merge-commit tidy cases) pass; changed git_land.py and test_git_land.py. Refusal remedy reordered so the line ends with the git -C <qprimary> pull command. |
 
 ## Plan review history
 

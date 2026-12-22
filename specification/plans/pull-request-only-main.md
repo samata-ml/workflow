@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T16:05:42Z
+**Status:** ready | **Updated:** 2026-12-22T17:22:54Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -198,18 +198,18 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
   - Change nothing else: `record_integrations`, `read_integrations`, `plan_integrated`, `tidy`, `_assess` and `_cleanup` keep their code.
   - Add fixtures that commit `.github/pr-evidence.json` (content `{"version": 1, "required_checks": [], "optional_checks": []}`) on `main`. Reuse `Fixture` and `PlanFixture`.
 - **Acceptance criteria:**
-  - [ ] Pull-request lane: a session with a specification-only commit and one with a non-specification commit both get `BLOCKED:` and a `REMEDY: operator:` line, with and without `--maintainer-approved`. The line names the branch and head SHA and ends with `git -C <the fixture's primary checkout, shell-quoted> pull --ff-only origin main`. The `main` ref, the target worktree and the integration log are unchanged.
-  - [ ] Pull-request lane: `--ff-only --from-plan` publication is refused the same way, naming the `--from-plan` branch and `--expect-plan`, and no ref moves.
-  - [ ] Pull-request lane, detached worktree: `git:land main` creates the `session/<name>` branch, then refuses with that branch named in the remedy, and `main` does not move.
-  - [ ] Pull-request lane: `git:sync plan/<slug> --create` creates `plan/<slug>` at `main` when the plan file is absent from `main`. It is refused when `specification/plans/archive/<slug>.md` is on `main`. In the private lane, a missing plan file is still refused (existing test unchanged).
-  - [ ] `<qprimary>` expands to the shell-quoted primary checkout. A primary path containing a space round-trips through `shlex.split`. When the lookup fails, it expands to `<primary checkout>`. Remedies that use the existing placeholders print exactly as before.
-  - [ ] Pull-request lane: `git:land plan/<slug>` and `git:sync main` still succeed exactly as in the private lane.
-  - [ ] `git:sync main` prints the stale-`main` `NOTE:` only when `refs/remotes/origin/main` exists and is not an ancestor of local `main`. It prints nothing extra when the ref is absent or equal.
-  - [ ] Tidy test: an archived plan branch whose tip is the second parent of a two-parent merge commit on `main`, with no integration log, is listed for deletion and deleted by `--apply`. A plan branch with one extra commit after that merge is kept. Reuse an existing test if one already asserts this ancestor case for a merge commit; otherwise add one.
-  - [ ] `pr_lane` returns false with no `main` branch, and false when the file is only on a session branch or only in the working tree.
-  - [ ] Every existing `test_git_land.py` test passes unchanged.
+  - [x] Pull-request lane: a session with a specification-only commit and one with a non-specification commit both get `BLOCKED:` and a `REMEDY: operator:` line, with and without `--maintainer-approved`. The line names the branch and head SHA and ends with `git -C <the fixture's primary checkout, shell-quoted> pull --ff-only origin main`. The `main` ref, the target worktree and the integration log are unchanged.
+  - [x] Pull-request lane: `--ff-only --from-plan` publication is refused the same way, naming the `--from-plan` branch and `--expect-plan`, and no ref moves.
+  - [x] Pull-request lane, detached worktree: `git:land main` creates the `session/<name>` branch, then refuses with that branch named in the remedy, and `main` does not move.
+  - [x] Pull-request lane: `git:sync plan/<slug> --create` creates `plan/<slug>` at `main` when the plan file is absent from `main`. It is refused when `specification/plans/archive/<slug>.md` is on `main`. In the private lane, a missing plan file is still refused (existing test unchanged).
+  - [x] `<qprimary>` expands to the shell-quoted primary checkout. A primary path containing a space round-trips through `shlex.split`. When the lookup fails, it expands to `<primary checkout>`. Remedies that use the existing placeholders print exactly as before.
+  - [x] Pull-request lane: `git:land plan/<slug>` and `git:sync main` still succeed exactly as in the private lane.
+  - [x] `git:sync main` prints the stale-`main` `NOTE:` only when `refs/remotes/origin/main` exists and is not an ancestor of local `main`. It prints nothing extra when the ref is absent or equal.
+  - [x] Tidy test: an archived plan branch whose tip is the second parent of a two-parent merge commit on `main`, with no integration log, is listed for deletion and deleted by `--apply`. A plan branch with one extra commit after that merge is kept. Reuse an existing test if one already asserts this ancestor case for a merge commit; otherwise add one.
+  - [x] `pr_lane` returns false with no `main` branch, and false when the file is only on a session branch or only in the working tree.
+  - [x] Every existing `test_git_land.py` test passes unchanged.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T17:22:54Z)
 
 ### T2 — Pull-request lane in close_plan
 

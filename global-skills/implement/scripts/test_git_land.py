@@ -2004,6 +2004,33 @@ class PlanTidyTests(PlanFixture):
         self.assertNotIn("plan/x", self.branches())
         self.assertNotIn("claude/orphan", self.branches())
 
+    def test_merge_commit_integration_needs_no_log(self):
+        tip = self.archived_plan(integrate=False)
+        run(self.primary, "merge", "--no-ff", "-m", "Merge pull request", "plan/x")
+        self.assertEqual(run(self.primary, "rev-parse", "main^2"), tip)
+        self.assertFalse((self.common() / git_land.INTEGRATIONS).exists())
+        self.assertIn("delete plan branch plan/x (at ", git_land.tidy(self.session))
+        applied = git_land.tidy(self.session, apply=True)
+        self.assertIn("deleted branch plan/x (was ", applied)
+        self.assertNotIn("plan/x", self.branches())
+
+    def test_commit_after_the_merge_keeps_the_plan_branch(self):
+        self.archived_plan(integrate=False)
+        run(self.primary, "merge", "--no-ff", "-m", "Merge pull request", "plan/x")
+        run(
+            self.primary,
+            "update-ref",
+            "refs/heads/plan/x",
+            run(self.primary, "rev-parse", "main^2"),
+        )
+        author = Path(self.temp.name).resolve() / "later"
+        run(self.primary, "worktree", "add", "-b", "claude/later", str(author), "plan/x")
+        self.commit(author, "later.txt", "l\n", "x R1: later")
+        run(self.primary, "update-ref", "refs/heads/plan/x", run(author, "rev-parse", "HEAD"))
+        run(self.primary, "worktree", "remove", "--force", str(author))
+        self.assertNotIn("delete plan branch plan/x", git_land.tidy(self.session))
+        self.assertIn("plan/x", self.branches())
+
     def test_saved_list_with_only_a_plan_branch_and_older_lists(self):
         self.archived_plan()
         self.assertIn("Dry run saved", git_land.tidy(self.session))
@@ -3410,6 +3437,188 @@ class RealMissingRefDirectoryTests(Fixture):
         finally:
             heads.chmod(0o755)
         self.assertEqual(run(self.primary, "branch", "--format=%(refname:short)"), before)
+
+
+EVIDENCE = '{"version": 1, "required_checks": [], "optional_checks": []}\n'
+
+
+class PullRequestLaneTests(Fixture):
+    """The pull-request lane: `.github/pr-evidence.json` in the tree of local `main`."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit(self.primary, ".github/pr-evidence.json", EVIDENCE, "activate pull requests")
+        run(self.session, "merge", "--ff-only", "main")
+
+    def state(self):
+        log = self.primary / ".git" / git_land.INTEGRATIONS
+        return (
+            run(self.primary, "rev-parse", "main"),
+            run(self.primary, "status", "--porcelain"),
+            log.exists(),
+        )
+
+    def quoted(self):
+        import shlex
+
+        return shlex.quote(str(self.primary))
+
+    def test_pr_lane_detection_reads_only_the_tree_of_local_main(self):
+        self.assertTrue(git_land.pr_lane(self.session))
+        empty = Path(self.temp.name).resolve() / "empty"
+        empty.mkdir()
+        run(empty, "init", "-b", "main")
+        self.assertFalse(git_land.pr_lane(empty))
+        private = Fixture()
+        private.setUp()
+        self.addCleanup(private.tearDown)
+        self.assertFalse(git_land.pr_lane(private.session))
+        (private.primary / ".github").mkdir()
+        (private.primary / ".github/pr-evidence.json").write_text(EVIDENCE)
+        self.assertFalse(git_land.pr_lane(private.primary))  # working tree only
+        run(private.session, "switch", "-c", "claude/evidence")
+        private.commit(private.session, ".github/pr-evidence.json", EVIDENCE)
+        self.assertFalse(git_land.pr_lane(private.session))  # session branch only
+
+    def test_land_main_is_refused_for_every_kind_of_commit_and_approval(self):
+        for path, text in (("specification/plan.md", "revised\n"), ("src.txt", "changed\n")):
+            head = self.commit(self.session, path, text)
+            before = self.state()
+            for extra in ([], ["--maintainer-approved"], ["--final"], ["--no-cleanup"]):
+                code, out, err = invoke(self.session, ["land", "main", *extra])
+                self.assertEqual(code, 1, err)
+                self.assertTrue(err.startswith("BLOCKED: main changes only through pull requests"))
+                last = err.splitlines()[-1]
+                self.assertTrue(last.startswith("REMEDY: operator:"), err)
+                self.assertIn(f"push claude/session at {head} ", last)
+                self.assertTrue(
+                    last.endswith(f"`git -C {self.quoted()} pull --ff-only origin main`"), last
+                )
+                self.assertEqual(self.state(), before)
+            with self.assertRaises(git_land.Blocked):
+                git_land.land(self.session, "main", approved=True)
+
+    def test_pinned_publication_is_refused_naming_the_plan_branch(self):
+        plan = run(self.primary, "rev-parse", "plan/x")
+        main = run(self.primary, "rev-parse", "main")
+        before = self.state()
+        code, out, err = invoke(
+            self.session,
+            [
+                "land",
+                "main",
+                "--ff-only",
+                "--maintainer-approved",
+                "--from-plan",
+                "plan/x",
+                "--expect-plan",
+                plan,
+                "--expect-main",
+                main,
+                "--expect-main-holder",
+                "primary",
+            ],
+        )
+        self.assertEqual(code, 1, err)
+        self.assertTrue(err.startswith("BLOCKED: main changes only through pull requests"))
+        self.assertIn(f"push plan/x at {plan} ", err.splitlines()[-1])
+        self.assertEqual(self.state(), before)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+    def test_detached_worktree_gets_a_session_branch_then_is_refused(self):
+        detached = Path(self.temp.name).resolve() / "detached"
+        run(self.primary, "worktree", "add", "--detach", str(detached), "main")
+        before = self.state()
+        code, out, err = invoke(detached, ["land", "main", "--maintainer-approved"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(run(detached, "branch", "--show-current"), "session/detached")
+        self.assertIn("push session/detached at ", err.splitlines()[-1])
+        self.assertEqual(self.state(), before)
+
+    def test_create_makes_a_plan_branch_before_the_plan_exists_on_main(self):
+        report = git_land.sync(self.session, "plan/fresh", create=True)
+        self.assertIn("created plan/fresh at main", report)
+        self.assertEqual(
+            run(self.primary, "rev-parse", "plan/fresh"), run(self.primary, "rev-parse", "main")
+        )
+
+    def test_create_refuses_an_archived_plan(self):
+        archive = self.primary / "specification/plans/archive"
+        archive.mkdir(parents=True)
+        (archive / "old.md").write_text("# Old\n")
+        run(self.primary, "add", "--", "specification/plans/archive/old.md")
+        run(self.primary, "commit", "-m", "archive")
+        with self.assertRaisesRegex(git_land.Blocked, "archive/old.md"):
+            git_land.sync(self.session, "plan/old", create=True)
+        self.assertNotIn(
+            "plan/old", run(self.primary, "branch", "--format=%(refname:short)").split()
+        )
+
+    def test_private_lane_still_refuses_a_missing_plan_file(self):
+        private = Fixture()
+        private.setUp()
+        self.addCleanup(private.tearDown)
+        with self.assertRaisesRegex(git_land.Blocked, "has no specification/plans/typo.md"):
+            git_land.sync(private.session, "plan/typo", create=True)
+
+    def test_plan_and_main_syncs_behave_as_in_the_private_lane(self):
+        self.assertIn("already contains main", git_land.sync(self.session, "main"))
+        git_land.sync(self.session, "plan/x")
+        head = self.commit(self.session, "src.txt", "task\n", "x T1: task")
+        self.assertIn("landed 1 commit", git_land.land(self.session, "plan/x"))
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), head)
+
+    def test_sync_notes_a_main_that_is_behind_origin_only_when_it_is(self):
+        note = "NOTE: local main is behind origin/main"
+        self.assertNotIn(note, git_land.sync(self.session, "main"))
+        main = run(self.primary, "rev-parse", "main")
+        run(self.primary, "update-ref", "refs/remotes/origin/main", main)
+        self.assertNotIn(note, git_land.sync(self.session, "main"))
+        run(self.session, "switch", "-c", "claude/ahead")
+        ahead = self.commit(self.session, "other.txt", "o\n", "remote work")
+        run(self.session, "switch", "claude/session")
+        run(self.primary, "update-ref", "refs/remotes/origin/main", ahead)
+        for report in (
+            git_land.sync(self.session, "main"),
+            git_land.sync(self.session, "plan/new", create=True),
+        ):
+            self.assertIn(
+                f"{note}; the maintainer updates it with git -C {self.quoted()} pull", report
+            )
+        self.assertNotIn(note, git_land.sync(self.session, "plan/new", create=True))
+
+    def test_private_lane_prints_no_stale_main_note(self):
+        private = Fixture()
+        private.setUp()
+        self.addCleanup(private.tearDown)
+        run(private.session, "switch", "-c", "claude/other")
+        ahead = private.commit(private.session, "other.txt", "o\n")
+        run(private.primary, "update-ref", "refs/remotes/origin/main", ahead)
+        self.assertNotIn("NOTE: local main", git_land.sync(private.session, "main"))
+
+    def remedy_line(self, text, primary):
+        with mock.patch.object(git_land, "_worktree_records", **primary):
+            with redirect_stderr(io.StringIO()) as err:
+                git_land._print_remedy(("operator", text), ["land", "main"], self.session)
+        return err.getvalue().strip()
+
+    def test_qprimary_expands_to_the_quoted_primary_or_a_literal(self):
+        import shlex
+
+        line = self.remedy_line(
+            "git -C <qprimary> pull; <primary>", {"return_value": [{"worktree": "/a b/it's"}]}
+        )
+        text = line.removeprefix("REMEDY: operator: ")
+        self.assertEqual(shlex.split(text.split(";")[0])[2], "/a b/it's")
+        self.assertTrue(text.endswith("; /a b/it's"))
+        failed = self.remedy_line(
+            "git -C <qprimary> pull; <primary>", {"side_effect": git_land.Blocked("no")}
+        )
+        self.assertEqual(
+            failed, "REMEDY: operator: git -C <primary checkout> pull; the primary checkout"
+        )
+        plain = self.remedy_line("run <cmd> in <root>", {"return_value": [{"worktree": "/p"}]})
+        self.assertEqual(plain, f"REMEDY: operator: run bun run git:land main in {self.session}")
 
 
 if __name__ == "__main__":
