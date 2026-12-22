@@ -536,6 +536,64 @@ class PlanChecksTest(Scenario):
         result = self.merge_result()
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    INDEX = (
+        "| Plan | Status | Authors | Reviewer | Description |\n| --- | --- | --- | --- | --- |\n"
+    )
+
+    def index_conflict_candidate(self, tweak=None, extra=None):
+        """A feature branch whose merge with main conflicts only on the plan index."""
+        row = "| [demo](demo.md) | ready | A (M) | R (M) | {} |\n"
+        index_path = "specification/plans/README.md"
+        r = self.repo
+        r.commit(
+            {**BASE_FILES, PLAN_PATH: PLAN, index_path: self.INDEX + row.format("demo")}, "base"
+        )
+        r.branch("feature")
+        r.commit(
+            {"src/a.txt": "a\n", index_path: self.INDEX + row.format("demo v2")},
+            "demo T1: edit",
+            author=ALICE,
+        )
+        r.checkout("main")
+        other = "| [other](other.md) | draft | A (M) | — | other |\n"
+        r.commit({index_path: self.INDEX + row.format("demo") + other}, "main adds a row")
+        base = r.sha()
+        r.checkout("feature")
+        r.git("merge", "-q", "--no-ff", "--no-commit", "main", env=r.env(ALICE), check=False)
+        self.assertEqual(r.git("diff", "--name-only", "--diff-filter=U"), index_path)
+        verify_merge.load_plan_modules()  # puts plan_index on sys.path
+        import plan_index
+
+        text = plan_index.reconcile(
+            self.INDEX + row.format("demo") + other,
+            self.INDEX + row.format("demo v2"),
+            self.INDEX + row.format("demo"),
+            PLAN_PATH,
+        )
+        r.write(index_path, tweak(text) if tweak else text)
+        for name, content in (extra or {}).items():
+            r.write(name, content)
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "Merge main into feature", env=r.env(ALICE))
+        head = r.sha()
+        file = Path(self.tmp.name) / "evidence.txt"
+        file.write_text(
+            evidence_text(base, head, Plan=f"{PLAN_PATH} {PLAN_HASH}") + "\n", encoding="utf-8"
+        )
+        return self.verify("candidate", "--base", base, "--head", head, "--evidence", str(file))
+
+    def test_index_only_conflict_merge_passes_when_reconciled(self) -> None:
+        result = self.index_conflict_candidate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("reconciles specification/plans/README.md", result.stdout)
+
+    def test_index_conflict_merge_fails_on_one_byte_or_another_path(self) -> None:
+        self.assertFails(self.index_conflict_candidate(tweak=lambda t: t + " "), "update-merge")
+
+    def test_index_conflict_merge_fails_when_it_changes_another_path(self) -> None:
+        result = self.index_conflict_candidate(extra={"src/b.txt": "b\n"})
+        self.assertFails(result, "update-merge")
+
     def test_merge_with_unreachable_second_parent_fails(self) -> None:
         r = self.repo
         r.commit({**BASE_FILES, PLAN_PATH: PLAN}, "base")

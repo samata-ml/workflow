@@ -313,6 +313,48 @@ def check_code_owner_review(report: Report, ev: evidence_grammar.Evidence) -> No
         report.add("PASS", "code-owner-review", "not required: no code-owned path changed")
 
 
+INDEX_PATH = "specification/plans/README.md"
+
+
+def conflicted_paths(output: str) -> tuple[str, list[str]]:
+    """The tree OID and conflicted paths from `git merge-tree --write-tree --name-only`."""
+    lines = output.split("\n")
+    paths = []
+    for line in lines[1:]:
+        if not line:
+            break
+        paths.append(line)
+    return lines[0], paths
+
+
+def index_reconciles(modules, output: str, sha: str, parents: list[str], plan_path: str) -> bool:
+    """True when SHA is the merge of PARENTS with only the plan index conflicted and reconciled."""
+    tree, paths = conflicted_paths(output)
+    if paths != [INDEX_PATH] or not tree:
+        return False
+    if git_text("diff-tree", "--name-only", "-r", "-z", tree, tree_of(sha)).split("\0")[:-1] != [
+        INDEX_PATH
+    ]:
+        return False
+    bases = git_text("merge-base", "--all", *parents).split()
+    if len(bases) != 1:
+        return False
+    main_text, plan_text, base_text = (
+        read_at(parents[1], INDEX_PATH),
+        read_at(parents[0], INDEX_PATH),
+        read_at(bases[0], INDEX_PATH),
+    )
+    committed = read_at(sha, INDEX_PATH)
+    if None in (main_text, plan_text, base_text, committed):
+        return False
+    try:
+        import plan_index
+
+        return plan_index.reconcile(main_text, plan_text, base_text, plan_path) == committed
+    except ValueError:
+        return False
+
+
 def check_plan(report: Report, ev: evidence_grammar.Evidence) -> None:
     assert ev.plan_path and ev.plan_hash
     plan_text = read_at(ev.head, ev.plan_path)
@@ -354,9 +396,15 @@ def check_plan(report: Report, ev: evidence_grammar.Evidence) -> None:
                 )
                 update_ok = False
                 continue
-            merged = git("merge-tree", "--write-tree", parents[0], parents[1], ok=(0, 1))
+            merged = git(
+                "merge-tree", "--write-tree", "--name-only", parents[0], parents[1], ok=(0, 1)
+            )
             expected = merged.stdout.decode().splitlines()[0] if merged.returncode == 0 else ""
-            if not expected or expected != tree_of(sha):
+            if merged.returncode == 1 and index_reconciles(
+                modules, merged.stdout.decode(), sha, parents, ev.plan_path
+            ):
+                report.add("PASS", "update-merge", f"{short} reconciles {INDEX_PATH}")
+            elif not expected or expected != tree_of(sha):
                 report.add(
                     "FAIL",
                     "update-merge",

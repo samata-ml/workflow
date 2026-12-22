@@ -3621,5 +3621,213 @@ class PullRequestLaneTests(Fixture):
         self.assertEqual(plain, f"REMEDY: operator: run bun run git:land main in {self.session}")
 
 
+GITHUB_FILES = {
+    ".github/pr-evidence.json": json.dumps(
+        {"version": 1, "required_checks": ["verify"], "optional_checks": ["lint"]}
+    ),
+    ".github/MAINTAINERS": "mona mona@example.com\n",
+    ".github/CODEOWNERS": "/protected/ @mona\n",
+}
+VERIFIER = Path(git_land.__file__).resolve().parents[3] / "templates/github/verify_merge.py"
+INDEX_HEAD = (
+    "| Plan | Status | Authors | Reviewer | Description |\n| --- | --- | --- | --- | --- |\n"
+)
+
+
+class RefreshReconcileTests(PlanFixture):
+    """`--refresh-from-main` in a repository with the PR-Evidence files, checked by the verifier."""
+
+    def setUp(self):
+        super().setUp()
+        for name, text in GITHUB_FILES.items():
+            path = self.primary / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        run(self.primary, "add", "--", ".github")
+        run(self.primary, "commit", "-m", "activate pull requests")
+        run(self.session, "merge", "--ff-only", "main")
+        run(self.primary, "branch", "-f", "plan/x", "main")
+
+    def cli(self, root, *args):
+        return subprocess.run(
+            [sys.executable, str(Path(git_land.__file__).resolve()), *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+
+    def refresh(self, plan, main, name="refresh"):
+        root = Path(self.temp.name).resolve() / name
+        run(self.primary, "worktree", "add", "-b", f"session/{name}", str(root), "main")
+        return self.cli(
+            root,
+            "sync",
+            "plan/x",
+            "--refresh-from-main",
+            "--maintainer-approved",
+            "--expect-plan",
+            plan,
+            "--expect-main",
+            main,
+        )
+
+    def plan_commit(self, message, status=None, archive=False):
+        """Commit a change to plan x's text and index row on the session; move plan/x to it."""
+        path = self.session / "specification/plans/x.md"
+        index = path.parent / "README.md"
+        old = run(self.primary, "rev-parse", "plan/x")
+        run(self.session, "merge", "--ff-only", old)
+        if archive:
+            text = self.review.substitute_metadata(path.read_text(), status="archived")
+            text = text.replace(
+                "**Implementation verified by:** — | **Implementation verified:** —",
+                "**Implementation verified by:** Closer (Model) | **Implementation verified:** 2026-11-16T00:00:00Z",
+            )
+            (path.parent / "archive").mkdir()
+            path.rename(path.parent / "archive/x.md")
+            (path.parent / "archive/x.md").write_text(text)
+            index.write_text(
+                index.read_text()
+                .replace("(x.md)", "(archive/x.md)")
+                .replace("| ready |", "| archived |")
+            )
+            names = ["x.md", "archive/x.md", "README.md"]
+        else:
+            path.write_text(self.review.substitute_metadata(path.read_text(), status=status))
+            index.write_text(index.read_text().replace("| ready |", f"| {status} |"))
+            names = ["x.md", "README.md"]
+        run(self.session, "add", "--", *[f"specification/plans/{n}" for n in names])
+        run(self.session, "commit", "-m", message)
+        new = run(self.session, "rev-parse", "HEAD")
+        run(self.primary, "update-ref", "refs/heads/plan/x", new, old)
+        return new
+
+    def main_row(self, name="y"):
+        index = self.primary / "specification/plans/README.md"
+        index.write_text(
+            index.read_text() + f"| [{name}]({name}.md) | draft | A (M) | — | {name} |\n"
+        )
+        run(self.primary, "add", "--", "specification/plans/README.md")
+        run(self.primary, "commit", "-m", f"docs: add plan {name}")
+        return run(self.primary, "rev-parse", "main")
+
+    def candidate(self, plan_path, base, head):
+        plan_text = run(self.primary, "show", f"{head}:{plan_path}")
+        digest = re.search(r"^\*\*Verified hash:\*\*\s*(\S+)", plan_text, re.M).group(1)
+        lines = [
+            "PR-Evidence: v1",
+            "Repository: o/r",
+            "Pull-Request: 7",
+            "Issue: none",
+            f"Plan: {plan_path} {digest}",
+            f"Base: {base}",
+            f"Head: {head}",
+            "Governance-Pin: not yet adopted",
+            f"Review: Claude Code (claude-opus-5-5) at {head}",
+            "Code-Owner-Review: not required",
+            "Check: verify PASS https://example.test/run/1",
+            "Check: lint NOT RUN: no linter yet",
+        ]
+        evidence = Path(self.temp.name) / "evidence.txt"
+        evidence.write_text("\n".join(lines) + "\n")
+        return subprocess.run(
+            [
+                sys.executable,
+                str(VERIFIER),
+                "candidate",
+                "--base",
+                base,
+                "--head",
+                head,
+                "--evidence",
+                str(evidence),
+            ],
+            cwd=self.primary,
+            capture_output=True,
+            text=True,
+        )
+
+    def assert_refreshed(self, old_plan, main):
+        merged = run(self.primary, "rev-parse", "plan/x")
+        self.assertEqual(
+            run(self.primary, "rev-list", "--parents", "-n", "1", merged).split()[1:],
+            [old_plan, main],
+        )
+        return merged
+
+    def test_refresh_with_main_advanced_passes_the_candidate_check(self):
+        plan = self.plan_commit("x T1: work", "implemented")
+        main = self.commit(self.primary, "main-only.txt", "main\n", "docs: main moves")
+        result = self.refresh(plan, main)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK: refreshed", result.stdout)
+        merged = self.assert_refreshed(plan, main)
+        check = self.candidate("specification/plans/x.md", main, merged)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def conflicting_index(self, status="implemented", archive=False):
+        plan = self.plan_commit(
+            "x T1: work" if not archive else "x closure: archive", status, archive
+        )
+        main = self.main_row()
+        conflict = subprocess.run(
+            ["git", "-C", str(self.primary), "merge-tree", "--write-tree", plan, main],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(conflict.returncode, 1, "fixture must conflict on the index")
+        return plan, main
+
+    def assert_reconciled(self, plan_path, old_plan, main, name):
+        result = self.refresh(old_plan, main, name)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        merged = self.assert_refreshed(old_plan, main)
+        index = run(self.primary, "show", f"{merged}:specification/plans/README.md")
+        self.assertIn("| [y](y.md) | draft | A (M) | — | y |", index)
+        plan_row = next(
+            l
+            for l in run(
+                self.primary, "show", f"{old_plan}:specification/plans/README.md"
+            ).splitlines()
+            if "[x]" in l
+        )
+        self.assertIn(plan_row, index.splitlines())
+        check = self.candidate(plan_path, main, merged)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("reconciles specification/plans/README.md", check.stdout)
+
+    def test_refresh_reconciles_an_index_conflict(self):
+        plan, main = self.conflicting_index()
+        self.assert_reconciled("specification/plans/x.md", plan, main, "reconcile")
+
+    def test_refresh_reconciles_an_index_conflict_after_closure(self):
+        plan, main = self.conflicting_index(archive=True)
+        self.assert_reconciled("specification/plans/archive/x.md", plan, main, "closed")
+
+    def test_refresh_blocks_when_the_plan_changed_another_row(self):
+        index = self.primary / "specification/plans/README.md"
+        index.write_text(index.read_text() + "| [y](y.md) | draft | A (M) | — | y |\n")
+        run(self.primary, "add", "--", "specification/plans/README.md")
+        run(self.primary, "commit", "-m", "docs: add plan y")
+        run(self.session, "merge", "--ff-only", "main")
+        run(self.primary, "branch", "-f", "plan/x", "main")
+        plan = self.plan_commit("x T1: work", "implemented")
+        path = self.session / "specification/plans/README.md"
+        path.write_text(path.read_text().replace("| draft |", "| ready-for-review |"))
+        run(self.session, "add", "--", "specification/plans/README.md")
+        run(self.session, "commit", "-m", "x T1: touch y")
+        plan = run(self.session, "rev-parse", "HEAD")
+        run(self.primary, "update-ref", "refs/heads/plan/x", plan)
+        index.write_text(index.read_text() + "| [z](z.md) | draft | A (M) | — | z |\n")
+        run(self.primary, "add", "--", "specification/plans/README.md")
+        run(self.primary, "commit", "-m", "docs: add plan z")
+        main = run(self.primary, "rev-parse", "main")
+        result = self.refresh(plan, main)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("BLOCKED: Refresh cannot reconcile", result.stderr)
+        self.assertIn("plan index row for y.md", result.stderr)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+
 if __name__ == "__main__":
     unittest.main()

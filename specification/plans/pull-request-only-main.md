@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T19:53:24Z
+**Status:** ready | **Updated:** 2026-12-22T20:29:28Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -329,14 +329,14 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - Run a refresh: (a) with `main` advanced by an unrelated commit; (b) with `main` adding another plan's index row next to this plan's row.
     - After each, run `templates/github/verify_merge.py candidate` by absolute path, with evidence whose `Base` is `main`, whose `Head` is the refreshed tip, whose `Plan:` line uses the fixture's verified hash and whose `Review:` is at `Head`.
 - **Acceptance criteria:**
-  - [ ] Case (a) prints `OK: refreshed`. The new tip's first parent is the old tip and its second is `main`. `candidate` exits 0.
-  - [ ] Case (b) refreshes without a conflict. The new index has main's rows plus this plan's row unchanged, and `candidate` exits 0.
-  - [ ] Case (b) also passes when the fixture plan is already closed: archived path, archived index row, `Plan:` set to the archive path.
-  - [ ] `reconcile` raises when the plan side changed another plan's row. Refresh then reports `BLOCKED` and `plan/<slug>` does not move.
-  - [ ] `verify_merge` fails `update-merge` for an index-conflicted merge whose README differs from the reconciliation by one byte, or that changes any other path.
-  - [ ] Existing update-merge tests (`test_verify_merge.py` L521–L572) pass unchanged.
+  - [x] Case (a) prints `OK: refreshed`. The new tip's first parent is the old tip and its second is `main`. `candidate` exits 0.
+  - [x] Case (b) refreshes without a conflict. The new index has main's rows plus this plan's row unchanged, and `candidate` exits 0.
+  - [x] Case (b) also passes when the fixture plan is already closed: archived path, archived index row, `Plan:` set to the archive path.
+  - [x] `reconcile` raises when the plan side changed another plan's row. Refresh then reports `BLOCKED` and `plan/<slug>` does not move.
+  - [x] `verify_merge` fails `update-merge` for an index-conflicted merge whose README differs from the reconciliation by one byte, or that changes any other path.
+  - [x] Existing update-merge tests (`test_verify_merge.py` L521–L572) pass unchanged.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T20:29:28Z)
 
 ### T7 — Code-conflict resolution through a reviewed R merge
 

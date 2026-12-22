@@ -823,6 +823,69 @@ def ancestor(root: Path, older: str, newer: str) -> bool:
     return git(root, "merge-base", "--is-ancestor", older, newer, check=False).returncode == 0
 
 
+INDEX_PATH = "specification/plans/README.md"
+
+
+def conflicted_paths(merged: subprocess.CompletedProcess) -> tuple[str, list[str]]:
+    """The tree OID and conflicted paths from `git merge-tree --write-tree --name-only`."""
+    lines = merged.stdout.split("\n")
+    paths = []
+    for line in lines[1:]:
+        if not line:
+            break
+        paths.append(line)
+    return lines[0], paths
+
+
+def reconciled_tree(
+    root: Path, merged: subprocess.CompletedProcess, plan_oid: str, main_oid: str, plan_path: Path
+) -> str:
+    """The merge tree for a conflict confined to the plan index, with that file reconciled.
+
+    Raises Blocked, listing every conflicted path, when any other path conflicts.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "verify-plan" / "scripts"))
+    import plan_index
+
+    tree, paths = conflicted_paths(merged)
+    if paths != [INDEX_PATH]:
+        raise Blocked(f"Refresh merge is not clean: conflicts in {', '.join(paths)}")
+    bases = git(root, "merge-base", "--all", plan_oid, main_oid).stdout.split()
+    if len(bases) != 1:
+        raise Blocked("Refresh needs a single merge base to reconcile the plan index")
+
+    def index_at(revision: str) -> str:
+        shown = git(root, "show", f"{revision}:{INDEX_PATH}", check=False)
+        if shown.returncode:
+            raise Blocked(f"Cannot read {INDEX_PATH} at {revision}")
+        return shown.stdout
+
+    try:
+        text = plan_index.reconcile(
+            index_at(main_oid), index_at(plan_oid), index_at(bases[0]), str(plan_path)
+        )
+    except ValueError as error:
+        raise Blocked(f"Refresh cannot reconcile {INDEX_PATH}: {error}") from error
+    with tempfile.TemporaryDirectory() as scratch:
+        source = Path(scratch) / "README.md"
+        source.write_text(text, encoding="utf-8")
+        blob = git_mutate(root, "hash-object", "-w", str(source)).stdout.strip()
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        for args in (
+            ("read-tree", tree),
+            ("update-index", "--cacheinfo", f"100644,{blob},{INDEX_PATH}"),
+        ):
+            result = git(root, *args, check=False, env={**_C_LOCALE, **env})
+            if result.returncode:
+                raise Blocked(f"git {' '.join(args)}: {result.stderr.strip()}")
+        written = git(root, "write-tree", check=False, env={**_C_LOCALE, **env})
+        if written.returncode:
+            if is_write_denial(written):
+                raise GitWriteDenied(failure_text(root, ("write-tree",), written))
+            raise Blocked(f"git write-tree: {written.stderr.strip()}")
+    return written.stdout.strip()
+
+
 @original_graph
 def refresh_from_main(root: Path, target: str, approved: bool, plan_oid: str, main_oid: str) -> str:
     if not approved:
@@ -871,15 +934,25 @@ def refresh_from_main(root: Path, target: str, approved: bool, plan_oid: str, ma
         candidate = main_oid
     else:
         merged = git(
-            root, "merge-tree", "--write-tree", plan_oid, main_oid, check=False, env=_C_LOCALE
+            root,
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            plan_oid,
+            main_oid,
+            check=False,
+            env=_C_LOCALE,
         )
-        if merged.returncode:
+        if merged.returncode == 1 and merged.stdout.strip():
+            tree = reconciled_tree(root, merged, plan_oid, main_oid, old_plan[0])
+        elif merged.returncode:
             if is_write_denial(merged):
                 raise GitWriteDenied(failure_text(root, ("merge-tree", "--write-tree"), merged))
             raise Blocked(
                 f"Refresh merge is not clean: {merged.stderr.strip() or merged.stdout.strip()}"
             )
-        tree = merged.stdout.splitlines()[0]
+        else:
+            tree = merged.stdout.splitlines()[0]
         candidate = git_mutate(
             root,
             "commit-tree",
