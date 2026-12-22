@@ -174,6 +174,17 @@ def parse_plan_text(text: str, *, require_ready: bool = True) -> tuple[str, dict
     return status, tasks, text
 
 
+MAIN_CONFLICT_ITEM = re.compile(
+    r"^- \[[ xX]\] \*\*(R[1-9]\d*)\*\* `([^`]+)` `main-conflict`", re.MULTILINE
+)
+
+
+def main_conflict_entries(text: str) -> dict[str, str]:
+    """Review fixes with the fixed `main-conflict` symbol, checked or not, as {ID: path}."""
+    body = review_gate.sections(text).get("Review fixes", "")
+    return {m.group(1): m.group(2) for m in MAIN_CONFLICT_ITEM.finditer(body)}
+
+
 def review_items(text: str) -> dict[str, tuple[bool, str]]:
     body = review_gate.sections(text).get("Review fixes", "")
     return {m.group(2): (m.group(1).lower() == "x", m.group(3)) for m in REVIEW_ITEM.finditer(body)}
@@ -505,6 +516,67 @@ def inspect_worktree(root: Path) -> tuple[set[str], list[FilePatch]]:
     return changed, staged + unstaged + patches
 
 
+def merge_in_progress(root: Path) -> bool:
+    return (
+        subprocess.run(
+            ["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def inspect_merge(root: Path) -> tuple[set[str], list[FilePatch]]:
+    """Changed paths and patches of a merge in progress, against what the merge itself brings.
+
+    The staged tree is compared with `merge-tree --write-tree HEAD MERGE_HEAD`, so lines that
+    came only from the merged branch are neither scope-checked nor hygiene-checked. Conflicted
+    paths always count as changed.
+    """
+    proc = subprocess.run(
+        ["git", "merge-tree", "--write-tree", "--name-only", "HEAD", "MERGE_HEAD"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode not in (0, 1):
+        raise ValueError(f"git merge-tree failed: {proc.stderr.decode(errors='replace').strip()}")
+    lines = proc.stdout.decode("utf-8", errors="replace").split("\n")
+    merged = lines[0]
+    conflicted = []
+    for line in lines[1:]:
+        if not line:
+            break
+        conflicted.append(line)
+    try:
+        staged = run_git(root, "write-tree").decode().strip()
+    except ValueError as exc:
+        raise ValueError(
+            f"Unmerged path in worktree: resolve and stage every path ({exc})"
+        ) from exc
+    flags = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary")
+    changed = set(conflicted)
+    patches: list[FilePatch] = []
+    for entry in parse_status(
+        run_git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    ):
+        xy, paths = entry
+        if "U" in xy:
+            raise ValueError(f"Unmerged path in worktree: {paths[0]}")
+        if xy == "??":
+            changed.update(paths)
+            patch = untracked_patch(root, paths[0])
+            if patch is not None:
+                patches.append(patch)
+    staged_patches = parse_patch(run_git(root, "diff", *flags, merged, staged), "staged")
+    unstaged_patches = parse_patch(run_git(root, "diff", *flags), "unstaged")
+    for patch in staged_patches + unstaged_patches:
+        changed.add(patch.path)
+    return changed, staged_patches + unstaged_patches + patches
+
+
 def hygiene_findings(patches: list[FilePatch]) -> tuple[list[str], list[str]]:
     blocks: list[str] = []
     warns: list[str] = []
@@ -535,7 +607,13 @@ def hygiene_findings(patches: list[FilePatch]) -> tuple[list[str], list[str]]:
 def check_scope(plan: Path, text: str, tid: str) -> tuple[str, list[str]]:
     likely, deny = scope_rules(text, tid)
     root = repository_root(plan.resolve().parent)
-    changed, patches = inspect_worktree(root)
+    if merge_in_progress(root):
+        group = main_conflict_entries(text)
+        if tid in group:
+            likely = sorted(set(group.values()))
+        changed, patches = inspect_merge(root)
+    else:
+        changed, patches = inspect_worktree(root)
     try:
         plan_rel = plan.resolve().relative_to(root).as_posix()
         sidecar_rel = (plan.resolve().parent / "history" / plan.name).relative_to(root).as_posix()

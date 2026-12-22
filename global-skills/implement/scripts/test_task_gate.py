@@ -520,6 +520,35 @@ class ScopeGateTests(GitPlanCase):
                 self.assert_blocked(self.scope(), diagnostic)
                 self.assertEqual(self.plan.read_text(), stamped)
 
+    def test_main_conflict_entries_are_found_by_their_symbol_checked_or_not(self):
+        text = (
+            "## Review fixes\n\n"
+            "- [ ] **R1** `a.txt` `main-conflict` — open. Test: ok.\n"
+            "- [x] **R2** `b.txt` `main-conflict` — done. Test: ok.\n"
+            "- [ ] **R3** `c.txt` `symbol` — ordinary. Test: ok.\n"
+        )
+        self.assertEqual({"R1": "a.txt", "R2": "b.txt"}, module.main_conflict_entries(text))
+        self.assertEqual({}, module.main_conflict_entries("## Review fixes\n\nNone.\n"))
+
+    def test_merge_mode_ignores_what_only_the_merged_branch_changed(self):
+        branch = self.git("branch", "--show-current").stdout.decode().strip()
+        self.git("switch", "-q", "-c", "side")
+        self.write("conflict.txt", "side\n")
+        self.write("from_main.ts", "export const x: any = 1;\n")
+        self.commit("side")
+        self.git("switch", "-q", branch)
+        self.write("conflict.txt", "mine\n")
+        self.commit("mine")
+        self.git("merge", "--no-ff", "--no-commit", "side", check=False)
+        self.assert_blocked(self.scope(), "Unmerged path")
+        self.write("conflict.txt", "resolved\n")
+        self.git("add", "-A")
+        code, out, err = self.scope()
+        self.assertEqual(0, code, err)
+        self.assertIn("SCOPE OK: T1 (1 changed path(s)", out)
+        self.assertIn("conflict.txt: outside Likely files", err)
+        self.assertNotIn("from_main.ts", out + err)
+
     def test_clean_tree_and_allowed_changes_pass(self):
         self.assertEqual(0, self.scope()[0])
         self.write("src/new.ts", "export const n = 1;\n")

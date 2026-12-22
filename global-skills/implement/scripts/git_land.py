@@ -849,7 +849,13 @@ def reconciled_tree(
 
     tree, paths = conflicted_paths(merged)
     if paths != [INDEX_PATH]:
-        raise Blocked(f"Refresh merge is not clean: conflicts in {', '.join(paths)}")
+        raise Blocked(
+            f"Refresh merge conflicts in {', '.join(paths)}",
+            remedy=(
+                "decision",
+                "record one main-conflict review fix per path in verify-implementation",
+            ),
+        )
     bases = git(root, "merge-base", "--all", plan_oid, main_oid).stdout.split()
     if len(bases) != 1:
         raise Blocked("Refresh needs a single merge base to reconcile the plan index")
@@ -1267,6 +1273,59 @@ def subject_evidence_tree(root: Path, revision: str, target: str) -> tuple[str, 
     return tuple(entry for entry in entries if entry.endswith(_SUBJECT_EVIDENCE_SUFFIXES))
 
 
+def r_merge_kept(root: Path, target: str) -> bool:
+    """True when HEAD keeps reviewed `main-conflict` R merges that the plan branch TARGET lacks.
+
+    A session that merged main to resolve conflicts carries main's commits, so a plain rebase
+    would replay them onto the plan branch. The merge is kept only in the pull-request lane and
+    only when every condition holds: the plan tip is an ancestor of HEAD; each two-parent commit
+    on the first-parent chain above it merges a commit reachable from main and is a
+    `{slug} R{n}:` commit for a main-conflict entry of the plan at HEAD; at least one such
+    commit exists; no single-parent commit on the chain is one of main's own; no commit has
+    more than two parents.
+    """
+    slug = plan_slug(target)
+    if slug is None or not pr_lane(root):
+        return False
+    tip = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{target}", check=False)
+    if tip.returncode or not ancestor(root, tip.stdout.strip(), "HEAD"):
+        return False
+    chain = [
+        line.split()
+        for line in git(
+            root, "rev-list", "--first-parent", "--parents", f"{tip.stdout.strip()}..HEAD"
+        ).stdout.splitlines()
+    ]
+    merges = [entry for entry in chain if len(entry) == 3]
+    if not merges or any(len(entry) > 3 for entry in chain):
+        return False
+    for commit, *parents in chain:
+        if len(parents) == 1 and ancestor(root, commit, "refs/heads/main"):
+            return False
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import task_gate
+
+    text = None
+    for path in (f"specification/plans/{slug}.md", f"specification/plans/archive/{slug}.md"):
+        shown = git(root, "show", f"HEAD:{path}", check=False)
+        if not shown.returncode:
+            text = shown.stdout
+            break
+    if text is None:
+        return False
+    entries = task_gate.main_conflict_entries(text)
+    for commit, _, second in merges:
+        subject = git(root, "log", "-1", "--format=%s", commit).stdout.strip()
+        found = re.match(rf"^{re.escape(slug)} (R[1-9]\d*): \S", subject)
+        if (
+            not found
+            or found.group(1) not in entries
+            or not ancestor(root, second, "refs/heads/main")
+        ):
+            return False
+    return True
+
+
 @original_graph
 def sync(root: Path, target: str, create: bool = False) -> str:
     messages = []
@@ -1284,6 +1343,8 @@ def sync(root: Path, target: str, create: bool = False) -> str:
     foreign = main_only_commits(root, target) if branch is not None else []
     if branch is None:
         messages.append(f"OK: already on {target}")
+    elif foreign and r_merge_kept(root, target):
+        messages.append(f"OK: {branch} already contains {target} (R merge with main kept)")
     elif not foreign and ancestor(root, pin, "HEAD"):
         messages.append(f"OK: {branch} already contains {target}")
     else:

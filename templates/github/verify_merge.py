@@ -355,6 +355,52 @@ def index_reconciles(modules, output: str, sha: str, parents: list[str], plan_pa
         return False
 
 
+def conflict_subject(modules, plan_text: str, sha: str, pattern) -> str | None:
+    """The R ID of a `{slug} R{n}:` merge commit for a main-conflict entry, else None."""
+    subject = git_text("log", "-1", "--format=%s", sha).strip()
+    if not pattern.match(subject):
+        return None
+    found = re.match(r"^\S+ (R[1-9]\d*):", subject)
+    if not found or found.group(1) not in modules["task_gate"].main_conflict_entries(plan_text):
+        return None
+    return found.group(1)
+
+
+def conflict_resolution(
+    report: Report, modules, plan_text: str, sha: str, rid: str, output: str, exempt: set[str]
+) -> bool:
+    """Judge a reviewed main-conflict merge; return False when a path breaks the scope rules.
+
+    The caller has checked the subject, the R entry and the second parent. Every path where the
+    commit differs from the merge-tree result must pass the group scope: the paths of every
+    main-conflict entry, less the plan-wide Must not touch. Other paths only warn.
+    """
+    short = sha[:12]
+    tree, _ = conflicted_paths(output)
+    group = set(modules["task_gate"].main_conflict_entries(plan_text).values())
+    try:
+        _, deny = modules["plan_structure"].scope_rules(plan_text, rid)
+    except ValueError as exc:
+        report.add("FAIL", "scope", f"{short} {rid}: {exc}")
+        return False
+    path_matches = modules["task_gate"].path_matches
+    differing = [
+        p
+        for p in git_text("diff-tree", "--name-only", "-r", "-z", tree, tree_of(sha)).split("\0")
+        if p
+    ]
+    ok = True
+    for path in differing:
+        denied = next((e for e in deny if path_matches(path, e)), None)
+        if denied is not None:
+            report.add("FAIL", "scope", f"{short} {rid}: {path} matches Must not touch `{denied}`")
+            ok = False
+        elif path not in exempt and not any(path_matches(path, e) for e in group):
+            report.add("WARN", "scope", f"{path} outside Likely files ({short} {rid})")
+    report.add("PASS", "update-merge", f"{short} resolves conflicts under {rid}")
+    return ok
+
+
 def check_plan(report: Report, ev: evidence_grammar.Evidence) -> None:
     assert ev.plan_path and ev.plan_hash
     plan_text = read_at(ev.head, ev.plan_path)
@@ -404,6 +450,13 @@ def check_plan(report: Report, ev: evidence_grammar.Evidence) -> None:
                 modules, merged.stdout.decode(), sha, parents, ev.plan_path
             ):
                 report.add("PASS", "update-merge", f"{short} reconciles {INDEX_PATH}")
+            elif merged.returncode == 1 and (
+                rid := conflict_subject(modules, plan_text, sha, pattern)
+            ):
+                outcome = conflict_resolution(
+                    report, modules, plan_text, sha, rid, merged.stdout.decode(), exempt
+                )
+                scope_ok = scope_ok and outcome
             elif not expected or expected != tree_of(sha):
                 report.add(
                     "FAIL",

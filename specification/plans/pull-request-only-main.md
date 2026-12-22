@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T20:29:28Z
+**Status:** ready | **Updated:** 2026-12-22T20:49:41Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -373,10 +373,10 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - `test_sync_onto_unstarted_plan_leaves_out_main_commits_it_contains` and the other existing `test_sync_*` tests pass unchanged.
     - **Mixed conflict:** `main` and the plan branch also edit adjacent rows of `specification/plans/README.md`. Refresh is `BLOCKED` and lists `specification/plans/README.md` with the code paths.
 - **Acceptance criteria:**
-  - [ ] All the cases above pass, and existing `test_task_gate.py` and `test_verify_merge.py` tests pass unchanged.
-  - [ ] `implement` never merges `main` for a T task. T4's text says so, and that a task blocked on `main` escalates. T4 also says `implement` recognises a conflict fix by the `main-conflict` symbol and does the whole group in one merge.
+  - [x] All the cases above pass, and existing `test_task_gate.py` and `test_verify_merge.py` tests pass unchanged.
+  - [x] `implement` never merges `main` for a T task. T4's text says so, and that a task blocked on `main` escalates. T4 also says `implement` recognises a conflict fix by the `main-conflict` symbol and does the whole group in one merge.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T20:49:41Z)
 
 ## Verification and definition of done
 
