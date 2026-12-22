@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** implemented | **Updated:** 2026-12-22T21:08:40Z
+**Status:** implemented | **Updated:** 2026-12-22T22:00:47Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -403,4 +403,4 @@ None.
 
 ## Review fixes
 
-None.
+- [ ] **R1** `global-skills/implement/scripts/git_land.py` `refresh_from_main` — In the private lane (no `.github/pr-evidence.json` on local `main`), refresh now runs `merge-tree --name-only`, reconciles an index-only conflict, and reports any other conflict as `Refresh merge conflicts in <paths>` with `REMEDY: decision: record one main-conflict review fix per path in verify-implementation`; T7 also changed the existing private-lane assertion in `PinnedTests.test_refresh_rejects_conflicting_trees` from `"not clean"`. This breaks the Constraints invariant (the private lane stays byte-for-byte compatible and every existing `test_git_land.py` test passes unchanged), and the remedy sends a private-lane maintainer to a `main-conflict` R merge that the pull-request-lane-only `sync` fast path never lands. Apply the `--name-only` merge, index reconciliation and the new message and remedy only when `pr_lane(root)` is true; in the private lane run the pre-plan `merge-tree --write-tree` call and raise `Refresh merge is not clean: …` exactly as at 829436d. Test: `test_refresh_rejects_conflicting_trees` is restored to its 829436d text (`self.assertIn("not clean", result.stderr)`) and passes; a new private-lane case where only `specification/plans/README.md` conflicts still exits 1 with `Refresh merge is not clean` and no `REMEDY:` line, and `plan/x` does not move; `RefreshReconcileTests` and `MainConflictTests` pass unchanged; `bun run verify` passes.
