@@ -1,8 +1,8 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready-for-review | **Updated:** 2026-12-22T13:38:59Z
+**Status:** draft | **Updated:** 2026-12-22T13:43:43Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
+**Verified by:** — | **Verified:** — | **Verification:** changes-requested
 **Verified hash:** —
 **Implementation verified by:** — | **Implementation verified:** —
 
