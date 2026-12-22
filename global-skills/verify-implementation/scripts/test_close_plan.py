@@ -662,6 +662,68 @@ class CloseTests(unittest.TestCase):
             close.closure_errors(self.path, integrated=(moved_tip, landed_tip)),
         )
 
+    def enter_pr_lane(self):
+        """Commit .github/pr-evidence.json on main and restart plan/fixture there."""
+        self.git("switch", "main")
+        Path(".github").mkdir()
+        Path(".github/pr-evidence.json").write_text(
+            '{"version": 1, "required_checks": [], "optional_checks": []}\n'
+        )
+        self.git("add", ".github/pr-evidence.json")
+        self.git("commit", "-m", "docs: activate pull requests")
+        self.git("branch", "-f", "plan/fixture", "main")
+        self.git("switch", "plan/fixture")
+
+    def cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.argv", ["close_plan", *argv]):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = close.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_pull_request_lane_refuses_integrated_closure_and_changes_nothing(self):
+        self.enter_pr_lane()
+        self.ready()
+        self.implement()
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        pins = ("a" * 40, "b" * 40)
+        message = "--integrated is for the private lane"
+        for command in ("check", "close"):
+            extra = ["--agent", "R", "--model", "M", "--summary", "s"] if command == "close" else []
+            code, out, err = self.cli(command, str(self.path), "--integrated", *pins, *extra)
+            self.assertEqual(code, 1, err)
+            self.assertIn(message, err)
+        self.assertEqual(self.git("rev-parse", "HEAD").stdout.strip(), head)
+        self.assertEqual(self.git("status", "--porcelain").stdout.strip(), "")
+        self.assertFalse(Path("specification/plans/archive/fixture.md").exists())
+
+    def test_pull_request_lane_closes_on_the_plan_branch_with_its_own_closing_line(self):
+        self.enter_pr_lane()
+        self.ready()
+        self.implement()
+        code, out, err = self.cli(
+            "close", str(self.path), "--agent", "R", "--model", "M", "--summary", "audit"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("ARCHIVED:", out)
+        self.assertIn(
+            "Commit fixture closure: audit; land on plan/fixture, then hand the maintainer "
+            "plan/fixture at its head to push and open a pull request.",
+            out,
+        )
+        self.assertNotIn("approve integration", out)
+
+    def test_private_lane_closing_line_is_unchanged(self):
+        self.ready()
+        self.implement()
+        code, out, err = self.cli(
+            "close", str(self.path), "--agent", "R", "--model", "M", "--summary", "audit"
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            "Commit fixture closure: audit; ask the maintainer to approve integration.", out
+        )
+
     def test_integrated_close_rejects_product_edits_after_integration(self):
         pins = self.integrated_fixture()
         self.record_integration(*pins)

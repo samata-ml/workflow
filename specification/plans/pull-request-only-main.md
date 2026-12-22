@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T17:22:54Z
+**Status:** ready | **Updated:** 2026-12-22T18:32:56Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -222,11 +222,11 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
   - In `closure_errors` (or before `integrated_snapshot`), refuse `integrated` in the pull-request lane with the decided `ValueError`.
   - Choose the closing line printed after `close` by lane.
 - **Acceptance criteria:**
-  - [ ] Pull-request lane: `check` and `close` with `--integrated` exit 1 with the decided message, and nothing changes on disk.
-  - [ ] Pull-request lane: closure on a session branch synced to `plan/<slug>` succeeds without `--integrated` and prints the pull-request closing line.
-  - [ ] Private lane: `test_close_verified_post_integration_plan` and `test_integrated_close_refuses_missing_record_or_new_unlanded_work` pass unchanged, and the closing line is unchanged.
+  - [x] Pull-request lane: `check` and `close` with `--integrated` exit 1 with the decided message, and nothing changes on disk.
+  - [x] Pull-request lane: closure on a session branch synced to `plan/<slug>` succeeds without `--integrated` and prints the pull-request closing line.
+  - [x] Private lane: `test_close_verified_post_integration_plan` and `test_integrated_close_refuses_missing_record_or_new_unlanded_work` pass unchanged, and the closing line is unchanged.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T18:32:56Z)
 
 ### T3 — Closure-shaped archive-link regression tests
 
