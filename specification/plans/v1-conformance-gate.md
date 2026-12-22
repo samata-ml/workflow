@@ -38,7 +38,7 @@
 
 ## Required reading
 
-- [GitHub PR/CI](github-pull-requests-and-ci.md), V1 cut, and [GitHub required status checks and expected source](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging).
+- [GitHub PR/CI](archive/github-pull-requests-and-ci.md), V1 cut, and [GitHub required status checks and expected source](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging).
 
 ## Codebase context
 
@@ -109,7 +109,7 @@ The trusted policy resolves the target repository, current PR base and candidate
 - **Non-blocking:** Actual suite authorship, App installation and privileged workflow configuration belong to the conformance maintainer. The public app release and `web-ml` releases after activation wait for recorded live proof. The first `web-ml` cut does not. The closed apex tester deploy uses its existing CI lane while the new gate is prepared.
 - **Non-blocking:** Conformance covers selected invariants; maintainers retain independent review and control of privileged changes.
 - **Non-blocking:** Defer a private holdout suite, which helps only against deliberate test gaming, until evidence exists. It is a backlog item, and any later holdout runs after triage in a credential-free sandbox.
-- **Non-blocking:** Static checks first reach `samata-ml/web-ml` in phase 1 through the required workflow of the [PR/CI plan](github-pull-requests-and-ci.md). This plan's static stage supersedes that workflow for covered repositories when conformance activates.
+- **Non-blocking:** Static checks first reach `samata-ml/web-ml` in phase 1 through the required workflow of the [PR/CI plan](archive/github-pull-requests-and-ci.md). This plan's static stage supersedes that workflow for covered repositories when conformance activates.
 
 ## Escalations
 
