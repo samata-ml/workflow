@@ -1,6 +1,6 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T18:32:56Z
+**Status:** ready | **Updated:** 2026-12-22T19:34:40Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
@@ -247,10 +247,10 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - Assert that `scan_root(<fixture root>)` returns no `archive-link` or `broken-link` finding.
     - Assert that the relinked lines point under `specification/plans/archive/`.
 - **Acceptance criteria:**
-  - [ ] The four unit cases pass against the current `scan_root.py`.
-  - [ ] The end-to-end case passes against the current code, and fails if `in_lifecycle_archive` is made to return false. Check this locally and record it in the completion evidence; do not commit the mutation.
+  - [x] The four unit cases pass against the current `scan_root.py`.
+  - [x] The end-to-end case passes against the current code, and fails if `in_lifecycle_archive` is made to return false. Check this locally and record it in the completion evidence; do not commit the mutation.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T19:34:40Z)
 
 ### T4 — Lane-aware instructions
 

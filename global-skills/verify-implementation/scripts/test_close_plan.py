@@ -778,6 +778,28 @@ class CloseTests(unittest.TestCase):
                 if case != "historical":
                     review.check((destination if case == "moving" else protected).read_text())
 
+    def test_closure_relinks_survive_the_root_scan(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "scan_root_under_test", WORKFLOW_ROOT / "templates/public-release/scan_root.py"
+        )
+        scanner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scanner)
+        Path("docs").mkdir()
+        Path("docs/a.md").write_text("See [the plan](../specification/plans/fixture.md).\n")
+        Path("specification/README.md").write_text("See [the plan](plans/fixture.md).\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "fixture plan: cite the plan")
+        self.prepared()
+        close.close(self.path, "Reviewer", "Model", "audit")
+        self.assertIn("(../specification/plans/archive/fixture.md)", Path("docs/a.md").read_text())
+        self.assertIn("(plans/archive/fixture.md)", Path("specification/README.md").read_text())
+        found = [
+            f for f in scanner.scan_root(Path.cwd()) if f.scan in {"archive-link", "broken-link"}
+        ]
+        self.assertEqual(found, [])
+
     def test_all_check_failures_reported(self):
         self.ready()
         text = (
