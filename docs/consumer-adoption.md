@@ -68,7 +68,7 @@ The exact pinned maintainer command and independent-verifier sequence are in [th
 
 ## Public issue intake adoption
 
-Each public repository adopts [public issue intake](WORKFLOW.md#public-issue-intake) at its own migration, as a separate owner-approved change. The prerequisites are the [community health templates](../specification/plans/community-health-templates.md) and the [governance repository pin](../specification/plans/governance-repository-bootstrap.md), cited by path only. Record one row per repository before its migration:
+Each public repository adopts [public issue intake](WORKFLOW.md#public-issue-intake) at its own migration, as a separate owner-approved change. The prerequisites are the [community health templates](../specification/plans/archive/community-health-templates.md) and the [governance repository pin](../specification/plans/governance-repository-bootstrap.md), cited by path only. Record one row per repository before its migration:
 
 | Repository           | Owner       | Phase | Versioned pin                                         | Verification                                                      | Contributor instructions                                    |
 | -------------------- | ----------- | ----- | ----------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------- |
