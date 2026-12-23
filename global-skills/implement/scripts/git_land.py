@@ -939,17 +939,18 @@ def refresh_from_main(root: Path, target: str, approved: bool, plan_oid: str, ma
     elif ancestor(root, plan_oid, main_oid):
         candidate = main_oid
     else:
+        lane = pr_lane(root)
         merged = git(
             root,
             "merge-tree",
             "--write-tree",
-            "--name-only",
+            *(("--name-only",) if lane else ()),
             plan_oid,
             main_oid,
             check=False,
             env=_C_LOCALE,
         )
-        if merged.returncode == 1 and merged.stdout.strip():
+        if lane and merged.returncode == 1 and merged.stdout.strip():
             tree = reconciled_tree(root, merged, plan_oid, main_oid, old_plan[0])
         elif merged.returncode:
             if is_write_denial(merged):

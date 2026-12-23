@@ -1590,7 +1590,26 @@ class PinnedTests(PlanFixture):
         run(refresh, "merge", "--ff-only", "main")
         result = self.refresh(refresh, plan, main)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Refresh merge conflicts in src.txt", result.stderr)
+        self.assertIn("not clean", result.stderr)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+    def test_private_lane_index_only_conflict_stays_not_clean(self):
+        index = "specification/plans/README.md"
+        old = run(self.primary, "rev-parse", "plan/x")
+        text = (self.session / index).read_text()
+        plan = self.commit(
+            self.session, index, text + "| [p](p.md) | draft | A (M) | — | plan |\n", "x T1: index"
+        )
+        run(self.primary, "update-ref", "refs/heads/plan/x", plan, old)
+        main = self.commit(
+            self.primary, index, text + "| [m](m.md) | draft | A (M) | — | main |\n", "main index"
+        )
+        refresh = Path(self.temp.name) / "refresh"
+        run(self.primary, "worktree", "add", "-b", "session/refresh", str(refresh), "main")
+        result = self.refresh(refresh, plan, main)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Refresh merge is not clean", result.stderr)
+        self.assertNotIn("REMEDY:", result.stderr)
         self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
 
     def test_publication_refuses_advanced_main_for_both_holder_modes(self):
