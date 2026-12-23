@@ -26,9 +26,9 @@
 **Out of scope**
 
 - Repository-side AI triage, which V1 excludes.
-- The issue forms themselves, which [community-health-templates.md](community-health-templates.md) owns.
+- The issue forms themselves, which [community-health-templates.md](archive/community-health-templates.md) owns.
 
 ## Risks and open questions
 
-- **Blocking:** Expand in `samata-ml/workflow` after its root cut and after [v1-github-intake-and-adoption.md](v1-github-intake-and-adoption.md) is verified ready there.
+- **Blocking:** Expand in `samata-ml/workflow` after its root cut and after [v1-github-intake-and-adoption.md](archive/v1-github-intake-and-adoption.md) is verified ready there.
 - **Non-blocking:** None

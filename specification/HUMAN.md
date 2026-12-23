@@ -2,6 +2,14 @@
 
 Record maintainer decisions, approvals and manual observations here as new work begins.
 
+- [ ] Public issue intake: disclosure and cut responsibilities (v1-github-intake-and-adoption). Maintainer actions for each repository's migration; the agent applies no setting and posts no issue.
+  1. Decide, record by record, which ledger items are public (`private: false`) and approve each public title and body before any issue is created.
+  2. Create the labels (`deferred`, `maintainer-action`, `request`, `plan`, `accepted`, `needs-triage`, `plan:draft`, `plan:ready-for-review`, `plan:ready`, `plan:implemented`) and the `V1` and `post-V1` milestones in each public repository.
+  3. Enable organisation Discussions with an `Ideas` category, choose the source repository, and record it here.
+  4. Create the private organisation Project with the fields `Kind`, `Owner` and `Release`.
+  5. Write the ledger in the legacy private checkout, run `check`, capture existing issues, run `plan`, and create the issues by hand.
+  6. Migrate this repository's `codeowners-dir-star-nested-match` backlog row: create its `deferred` issue with `Key: codeowners-dir-star-nested-match`, then add the frozen-backlog pointer sentence as line 5 of `specification/plans/BACKLOG.md` and the maintainer-action pointer after the `HUMAN.md` heading.
+  - Steps and the checklist: [public issue intake adoption](../docs/consumer-adoption.md#public-issue-intake-adoption).
 - [x] PR/CI rehearsal (github-pull-requests-and-ci). Maintainer actions on a disposable organisation repository with a fork; the agent applies no setting.
   1. Confirm `.github/MAINTAINERS`: it already names you as `alexduncan 710774+alexduncan@users.noreply.github.com` (maintainer decision of 2026-12-21). Add every other email your commits use, and set a stable `user.email`.
   2. Apply Part C of `docs/repository-settings-baseline.md`: the `pr-checks` and `code-owners` rulesets and the organisation `workflows` rule. Record whether the organisation accepted the rule (ruleset mode) or you used the fallback caller.
@@ -32,3 +40,18 @@ Record maintainer decisions, approvals and manual observations here as new work 
     | 2026-12-21 | 12 a crashing check                                | https://github.com/samata-ml/pr-ci-rehearsal/pull/12 | verify FAIL, unicode PASS, pins PASS, zizmor PASS, dco PASS; merge BLOCKED                                              | verify FAIL, unicode PASS, pins PASS, zizmor PASS, dco PASS; merge BLOCKED, review none; opened by alexduncan; check names as expected; MATCH                                                                                                                          | alexduncan |
     | 2026-12-21 | 11 merge without bypass                            | https://github.com/samata-ml/pr-ci-rehearsal/pull/11 | merged by alexduncan without --admin, Code-Owner-Review: approved by alexduncan; github:verify candidate and merge PASS | merged as `4071f48f136d9bb393c2f6c362e40b2c1da603a2` without a bypass; github:verify merge PASS; rule suite 5997516676: result pass, evaluation None                                                                                                                   | alexduncan |
   - Part C on `samata-ml/workflow`, maintainer-applied 2026-12-22T09:08:20Z (alexduncan; the maintainer's part-c.txt), with `main` at `768d5b7af3d5d0e4765791dc8b40956222629c2f`, the merge of pull request 4 that closed github-pull-requests-and-ci. Repository settings: merge commits only (squash, rebase and auto-merge off), fork approval for all external contributors, read-only workflow token, Actions may not approve pull requests. Repository rulesets `pr-checks` (id 30202667, required check `verify`, strict) and `code-owners` (id 30202668, bypass actor User alexduncan in pull_request mode); `default-branch` (30067167) and `release-tags` (30067169) kept unchanged. The organisation ruleset, renamed from `static-checks (pr-ci-rehearsal rehearsal)` (which targeted only `pr-ci-rehearsal`) to `static-checks` (id 30159671), now targets only `samata-ml/workflow`, with the workflows rule `.github/workflows/static-checks.yml` pinned to `14e1195bdae1a8de5abc1cef46db7e2686dc8d8e`. GitHub's `repos/samata-ml/workflow/rules/branches/main` lists all of these rules. `samata-ml/pr-ci-rehearsal` was archived on 2026-12-22 (read-only and public, so the PR links above still resolve), and the samata-test fork was deleted.
+
+- [x] Community templates rendering rehearsal (community-health-templates). Maintainer actions on a disposable organisation repository; the agent applies no setting.
+  1. Copy only the community file set from `templates/community/` (the top-level documents and `.github/`, not the checker, its tests or `org-defaults/`), and fill the placeholders.
+  2. Create the `needs-triage` label, then open New issue for each form (bug, feature) and one pull request.
+  - Evidence, one dated row per artefact: artefact, URL, renders as expected (yes or no), maintainer login. Artefacts: the bug form, the feature form, the issue chooser (config) and the PR template. Any "no" becomes a review fix.
+  - Rows:
+
+    | Date       | Artefact               | URL                                                                              | Renders as expected | Maintainer |
+    | ---------- | ---------------------- | -------------------------------------------------------------------------------- | ------------------- | ---------- |
+    | 2026-12-23 | issue chooser (config) | https://github.com/samata-ml/community-rehearsal/issues/new/choose               | yes                 | alexduncan |
+    | 2026-12-23 | bug form               | https://github.com/samata-ml/community-rehearsal/issues/new?template=bug.yml     | yes                 | alexduncan |
+    | 2026-12-23 | feature form           | https://github.com/samata-ml/community-rehearsal/issues/new?template=feature.yml | yes                 | alexduncan |
+    | 2026-12-23 | PR template            | https://github.com/samata-ml/community-rehearsal/pull/1                          | yes                 | alexduncan |
+
+- [ ] Adopt issue forms after labels and Discussions exist (community-health-templates). Once the intake plan's labels and the organisation Discussions exist, an agent copies `templates/community/.github/ISSUE_TEMPLATE/` into `.github/ISSUE_TEMPLATE/` and fills every placeholder, as a `docs:` change. `bun run community:test` must pass, since its real-tree case covers the adopted files.
