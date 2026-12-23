@@ -45,17 +45,48 @@ Links in installed skills that leave the bundle point at the reviewed commit on 
 
 ### Start a session
 
-`session` runs the client with `HOME` set to `.workflow/profile/` and sets no other variable, so sign in once under that profile. Do not copy credentials into it. Unset any variable that points the client at another configuration directory, such as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, for example with `env -u CLAUDE_CONFIG_DIR -u CODEX_HOME` before the command.
+`session --client claude-code|codex` starts the client with variables that point it into the clone-local profile, `.workflow/profile/`, so sign in once under that profile. Do not copy credentials into it. `--client` is required, and it names the client whatever its command is called, so a wrapped or bundled binary (for example the Codex binary inside the VS Code extension) gets the right variables.
 
 **Author sessions** run only on maintainer branches. They need the install to match the worktree's lock, so run `install` again after the lock changes.
 
 **Reviewer sessions** start only through the trusted launcher that `install` copied from the verified bundle. Run it from the reviewer's session worktree, and never run anything from the reviewed workspace, including its `scripts/dev/install-workflow.py`. `<primary>` is the primary checkout's absolute path, and `--reviewed-ref` names the branch the session will `git:sync` onto (`HEAD` when the worktree is already at the commit under review).
 
-| Client      | Author                                                                                   | Reviewer                                                                                                                          |
-| ----------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | `python3 scripts/dev/install-workflow.py session --role author -- claude`                | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --reviewed-ref plan/<slug> -- claude`                |
-| Codex       | `python3 scripts/dev/install-workflow.py session --role author -- codex`                 | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --reviewed-ref plan/<slug> -- codex`                 |
-| Antigravity | `python3 scripts/dev/install-workflow.py session --role author -- <antigravity-command>` | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --reviewed-ref plan/<slug> -- <antigravity-command>` |
+| Client      | Author                                                                                         | Reviewer                                                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `python3 scripts/dev/install-workflow.py session --role author --client claude-code -- claude` | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --client claude-code --reviewed-ref plan/<slug> -- claude` |
+| Codex       | `python3 scripts/dev/install-workflow.py session --role author --client codex -- codex`        | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --client codex --reviewed-ref plan/<slug> -- codex`        |
+
+Antigravity is unsupported for clone-local sessions, because the certification machine had no command-line launcher for it, and `--client` does not accept it.
+
+### Client environment
+
+`session` passes its own environment to the client, except that it always sets these variables itself. It never passes on your own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. `<profile>` is the absolute path of `.workflow/profile`, and `inherited` means the value `session` was started with.
+
+<!-- client-environments -->
+
+| `--client`    | `HOME`      | `CLAUDE_CONFIG_DIR` | `CODEX_HOME`       |
+| ------------- | ----------- | ------------------- | ------------------ |
+| `claude-code` | `inherited` | `<profile>/.claude` | `<profile>/.codex` |
+| `codex`       | `<profile>` | `<profile>/.claude` | `<profile>/.codex` |
+
+Claude Code keeps your real `HOME`, because it finds its macOS keychain sign-in through it. Codex gets the profile as `HOME`, because it reads user skills from `$HOME/.agents/skills`, which `CODEX_HOME` does not move, and no documented Codex setting turns that directory off.
+
+### Paths outside the profile
+
+Each client still reads some user-level or system-level paths that the profile does not replace.
+
+**Claude Code**
+
+- Moved into the profile by `CLAUDE_CONFIG_DIR`, so their real-home copies are not read: user settings and their hooks, plugins and session history ([environment variables](https://code.claude.com/docs/en/env-vars): "All settings, session history, and plugins are stored under this path"), the `.claude.json` file that holds user-scope MCP servers ([the `.claude` directory](https://code.claude.com/docs/en/claude-directory)), your user `CLAUDE.md` and `rules/` ([memory](https://code.claude.com/docs/en/memory)) and credentials, whose keychain entry is keyed to the configuration directory ([authentication](https://code.claude.com/docs/en/authentication)). To check it, confirm that the profile holds its own `.claude.json`, separate from the one in your home.
+- Not documented either way: `~/.claude/skills`, `~/.claude/agents`, `~/.claude/commands` and `~/.agents/skills`. [Client certification](#client-certification) checks them with a uniquely named sentinel skill, agent and command at those places, none of which may appear in the session. A Claude Code 2.1.357 session with the real `HOME` and `CLAUDE_CONFIG_DIR` set loaded the profile's `create-plan` while `~/.claude/skills` linked to another copy of it.
+- Read from outside your home, or only written: managed settings, `managed-mcp.json` and the managed instruction file in `/Library/Application Support/ClaudeCode/` on macOS or the platform's system directory ([managed settings](https://code.claude.com/docs/en/managed-settings)), `~/.config/anthropic` sign-in profiles and your own credential variables such as `ANTHROPIC_API_KEY` ([authentication](https://code.claude.com/docs/en/authentication)), and `~/.claude/child-logs/`, which is written there and never loaded as configuration ([the `.claude` directory](https://code.claude.com/docs/en/claude-directory)).
+- Above the working directory: `CLAUDE.md` and `CLAUDE.local.md` in every ancestor directory ([memory](https://code.claude.com/docs/en/memory)). When the clone lies under your home, the home's own `CLAUDE.md` loads; `/memory` shows it.
+
+**Codex**
+
+- Moved into the profile: `config.toml` with its `[mcp_servers]` and profiles, `auth.json`, the global `AGENTS.md` and `AGENTS.override.md`, history and logs live under `CODEX_HOME` ([advanced configuration](https://learn.chatgpt.com/docs/config-file/config-advanced), [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [authentication](https://learn.chatgpt.com/docs/auth)), and the user skill directory `$HOME/.agents/skills` ([skills](https://learn.chatgpt.com/docs/build-skills)) lies in the profile because `HOME` is replaced. Nothing under your real home is read by path.
+- Read from outside your home: `/etc/codex/requirements.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/skills`, the macOS managed preference domain `com.openai.codex` and cloud-managed requirements ([managed configuration](https://learn.chatgpt.com/docs/enterprise/managed-configuration), [skills](https://learn.chatgpt.com/docs/build-skills)).
+- Keep the default `file` credential store. A `cli_auth_credentials_store` of `keyring` or `auto` is not certified, because how its keychain lookup behaves under a replaced `HOME` is undocumented.
 
 ### Reviewer guard
 
@@ -90,6 +121,7 @@ The guard checks once, at launch, and protects only configuration loaded from th
 - files that trusted configuration names by reference (`@` imports, hook and MCP server commands, formatter configuration that `.githooks/pre-commit` reads). Keep them in guarded locations, such as `.claude/hooks/`.
 - the reviewed branch's code that the reviewer runs on purpose, which runs under the trusted sandbox policy.
 - directories above the primary checkout, and targets of unguarded symlinks of the trusted tree that lie outside the repository.
+- client configuration outside the workspace that the profile does not replace ([paths outside the profile](#paths-outside-the-profile)): each client's system-level managed settings and policies, Claude Code's `~/.config/anthropic` sign-in profiles and your own credential variables, and your home's `CLAUDE.md` or `CLAUDE.local.md` when the clone lies under it. You or your administrator control these, and they never come from reviewed commits.
 
 Running any other script from an unreviewed branch is outside this trust model.
 
@@ -101,11 +133,19 @@ Revert the lock commit and run `install` again. The previous bundle comes back, 
 
 A client is supported only after both [supported client checks](isolated-session-profile.md#supported-clients) pass through `session --role author` and `session --role reviewer` in an adopter clone. Both need an interactive sign-in under the new profile.
 
-| Client      | Version                    | Result                     |
-| ----------- | -------------------------- | -------------------------- |
-| Claude Code | 2.1.357                    | Not yet certified: not run |
-| Codex       | Not installed for this run | Not yet certified: not run |
-| Antigravity | Not recorded               | Not yet certified: not run |
+**Round 1**, by the maintainer on 2026-12-23, on an arm64 Mac with an adopter clone built from `c4b32eb`, whose launcher set only `HOME`:
+
+| Client      | Version                                             | Result                                                                                                               |
+| ----------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | 2.1.357                                             | FAIL: sign-in breaks, because Claude Code finds its macOS keychain credentials through the real `HOME`.              |
+| Codex       | 0.180.0-alpha.5.1, bundled in the VS Code extension | PASS as author and reviewer. Its launch environment is unchanged when `CODEX_HOME` is not inherited, so this stands. |
+| Antigravity | Not recorded                                        | Unsupported: no command-line launcher on that machine.                                                               |
+
+**Round 2**, for Claude Code on the launcher that sets `CLAUDE_CONFIG_DIR`: run by the maintainer from a plain terminal, in an adopter clone rebuilt from the branch head, through `session --client claude-code` as author and as reviewer. It passes when both supported client checks pass and no sentinel skill, agent or command placed in `~/.claude/skills`, `~/.claude/agents`, `~/.claude/commands` or `~/.agents/skills` appears in the session.
+
+| Client      | Version      | Result  |
+| ----------- | ------------ | ------- |
+| Claude Code | Not recorded | Pending |
 
 ## 2. `package.json` scripts and test baseline
 

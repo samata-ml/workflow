@@ -42,6 +42,21 @@ LAUNCHER = ".workflow/bin/install_workflow.py"
 DEFAULT_TRUSTED_REF = "refs/heads/main"
 PLATFORMS = ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64")
 CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT, COSIGN_TIMEOUT = 30, 300, 120
+# The variables each supported client starts with, reproduced in docs/consumer-adoption.md.
+# "{profile}" is the clone-local .workflow/profile/ and None keeps the inherited value. Claude
+# Code keeps the real HOME, through which it finds its macOS keychain sign-in. Codex reads user
+# skills from $HOME/.agents/skills, so it gets the profile as HOME. Both configuration variables
+# are always set here, so the operator's own values never reach a client.
+CLIENT_ENVIRONMENTS = {
+    client: {
+        "HOME": home,
+        "CLAUDE_CONFIG_DIR": "{profile}/.claude",
+        "CODEX_HOME": "{profile}/.codex",
+    }
+    for client, home in (("claude-code", None), ("codex", "{profile}"))
+}
+# The directories that hold each client's sign-in and state. install never removes them.
+CLIENT_DIRECTORIES = (".claude", ".codex")
 # The reviewer guard's rules, reproduced in docs/consumer-adoption.md. A path is guarded when
 # any component begins with "." (G1), when its last component is one of the instruction file
 # names, ignoring case (G2), or when it is the lock or the installer copy (G3).
@@ -468,6 +483,14 @@ def replace_link(name: Path, target: Path) -> None:
 
 
 def install(clone: Clone, lock: dict, digest: str, files: dict) -> None:
+    directories = [clone.confine(clone.profile / name) for name in CLIENT_DIRECTORIES]
+    invalid = [
+        str(path)
+        for path in directories
+        if path.is_symlink() or (path.exists() and not path.is_dir())
+    ]
+    if invalid:
+        raise Refused(f"profile paths exist and are not real directories: {invalid}")
     links = profile_links(clone, lock)
     shared = clone.profile / ".agents" / "skills"
     for name in [*links, shared / "any"]:
@@ -497,6 +520,8 @@ def install(clone: Clone, lock: dict, digest: str, files: dict) -> None:
     if retired.exists():
         shutil.rmtree(retired)
 
+    for directory in directories:
+        directory.mkdir(parents=True, exist_ok=True)
     for name, target in links.items():
         name.parent.mkdir(parents=True, exist_ok=True)
         replace_link(name, target)
@@ -642,7 +667,8 @@ def guard(clone: Clone, trusted: str, reviewed: str) -> None:
 def check_launcher(clone: Clone, script: Path, trusted: str) -> None:
     """Refuse unless the running script is the installed launcher matching the trusted lock."""
     command = (
-        f"python3 {clone.launcher} session --role reviewer --reviewed-ref <branch> -- <client>"
+        f"python3 {clone.launcher} session --role reviewer --client <client> "
+        "--reviewed-ref <branch> -- <client command>"
     )
     if os.path.realpath(script) != str(clone.launcher):
         raise Refused(f"reviewer sessions start only through the trusted launcher:\n  {command}")
@@ -680,10 +706,20 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--trusted-ref", default=DEFAULT_TRUSTED_REF)
         if name == "session":
             command.add_argument("--role", required=True, choices=("author", "reviewer"))
+            command.add_argument("--client", required=True, choices=tuple(CLIENT_ENVIRONMENTS))
             command.add_argument("--reviewed-ref")
         else:
             command.add_argument("--lock", type=Path, help=f"default: {LOCK_PATH}")
     return top
+
+
+def client_environment(client: str, profile: Path) -> dict[str, str]:
+    """Return the caller's environment with the client's variables of CLIENT_ENVIRONMENTS."""
+    environment = dict(os.environ)
+    for key, value in CLIENT_ENVIRONMENTS[client].items():
+        if value is not None:
+            environment[key] = value.format(profile=profile)
+    return environment
 
 
 def start_session(clone: Clone, args, client: list[str], trusted: str, script: Path) -> None:
@@ -698,7 +734,7 @@ def start_session(clone: Clone, args, client: list[str], trusted: str, script: P
         guard(clone, trusted, reviewed)
     sys.stdout.flush()
     sys.stderr.flush()
-    os.execvpe(client[0], client, {**os.environ, "HOME": str(clone.profile)})
+    os.execvpe(client[0], client, client_environment(args.client, clone.profile))
 
 
 def main(argv=None, *, fetch=download, verifier=verify_attestation, script=__file__) -> int:

@@ -27,7 +27,36 @@ ENVIRONMENT = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "PYTHONDONTWRITEBYTECODE": "1",
 }
-CLIENT = [sys.executable, "-c", "import os; print('STARTED', os.environ['HOME'])"]
+VARIABLES = ("HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "MARKER")
+CLIENT = [
+    sys.executable,
+    "-c",
+    f"import json, os; print('STARTED', json.dumps([os.environ.get(k) for k in {VARIABLES}]))",
+]
+# The user-level and system-level paths a client may read outside the profile.
+OUTSIDE_PROFILE = (
+    ".claude.json",
+    "rules/",
+    "~/.claude/skills",
+    "~/.claude/agents",
+    "~/.claude/commands",
+    "~/.agents/skills",
+    "/Library/Application Support/ClaudeCode/",
+    "managed-mcp.json",
+    "~/.config/anthropic",
+    "~/.claude/child-logs/",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "config.toml",
+    "auth.json",
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "$HOME/.agents/skills",
+    "/etc/codex/requirements.toml",
+    "/etc/codex/managed_config.toml",
+    "/etc/codex/skills",
+    "com.openai.codex",
+)
 COSIGN = b"#!/bin/sh\nexit 1\n"
 RELEASES = "https://github.com/samata-ml/workflow/releases/download/"
 LOCK = "scripts/dev/workflow.lock.json"
@@ -207,8 +236,10 @@ class AdopterCase(Releases):
         code, _, err = self.run_main("install", cwd=cwd)
         self.assertEqual(code, 0, err)
 
-    def session(self, cwd: Path, *options: str, script: Path | None = None, client=CLIENT):
-        command = [sys.executable, str(script or self.launcher), "session", *options, "--", *client]
+    def session(self, cwd: Path, *options: str, script: Path | None = None, name="claude-code"):
+        command = [sys.executable, str(script or self.launcher), "session", *options]
+        command += ["--client", name] if name else []
+        command += ["--", *CLIENT]
         return subprocess.run(
             command, cwd=cwd, env=dict(os.environ), capture_output=True, text=True
         )
@@ -216,9 +247,21 @@ class AdopterCase(Releases):
     def reviewer(self, cwd: Path, reviewed: str = "HEAD", **kwargs):
         return self.session(cwd, "--role", "reviewer", "--reviewed-ref", reviewed, **kwargs)
 
-    def assertStarts(self, result) -> None:
+    def assertStarts(self, result, name: str = "claude-code") -> None:
+        """The client started with the environment of its `--client` value."""
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), f"STARTED {self.profile}")
+        started, _, values = result.stdout.strip().partition(" ")
+        self.assertEqual(started, "STARTED")
+        home = str(self.home) if name == "claude-code" else str(self.profile)
+        self.assertEqual(
+            json.loads(values),
+            [
+                home,
+                f"{self.profile}/.claude",
+                f"{self.profile}/.codex",
+                os.environ.get("MARKER"),
+            ],
+        )
 
     def assertRefuses(self, result, *fragments: str, code: int = 1) -> None:
         self.assertEqual(result.returncode, code, result.stderr)
@@ -281,6 +324,9 @@ class InstallTests(AdopterCase):
         )
         files = [p for p in self.profile.rglob("*") if p.is_file() and not p.is_symlink()]
         self.assertEqual(files, [])
+        for name in (".claude", ".codex"):
+            directory = self.profile / name
+            self.assertTrue(directory.is_dir() and not directory.is_symlink(), name)
         self.assertTrue(all(target.is_relative_to(self.repo) for target in links.values()))
         [environment] = self.environments
         tools = self.workflow / "tools"
@@ -420,6 +466,7 @@ class InstallTests(AdopterCase):
     def test_repeat_switch_and_rollback_preserve_the_clone_and_the_profile(self):
         self.install()
         write(self.profile, ".claude/history.jsonl", "sign-in state\n")
+        write(self.profile, ".codex/auth.json", "sign-in state\n")
         (self.profile / ".agents/skills/domain").symlink_to(self.repo / "docs")
         first = self.snapshot()
         self.install()
@@ -443,10 +490,10 @@ class InstallTests(AdopterCase):
         for name in first:
             if not name.startswith(f"bundle/{self.second.commit}"):
                 self.assertEqual(restored[name], first[name], name)
-        self.assertEqual(
-            (self.profile / ".claude/history.jsonl").read_text(encoding="utf-8"),
-            "sign-in state\n",
-        )
+        for name in (".claude/history.jsonl", ".codex/auth.json"):
+            self.assertEqual(
+                (self.profile / name).read_text(encoding="utf-8"), "sign-in state\n", name
+            )
 
     def test_a_file_in_place_of_a_managed_link_is_not_overwritten(self):
         write(self.profile, ".claude/agents/codebase-scout.md", "mine\n")
@@ -454,6 +501,36 @@ class InstallTests(AdopterCase):
         self.assertEqual(code, 1)
         self.assertIn("are not links", err)
         self.assertFalse((self.workflow / "bundle").exists())
+
+    def test_a_client_directory_that_is_not_a_real_directory_is_refused(self):
+        other = self.workflow / "other"
+        other.mkdir(parents=True)
+        path = self.profile / ".codex"
+        path.parent.mkdir()
+        for label, make in (
+            ("file", lambda: path.write_text("mine\n", encoding="utf-8")),
+            ("symlink", lambda: path.symlink_to(other)),
+        ):
+            with self.subTest(label):
+                make()
+                code, _, err = self.run_main("install")
+                self.assertEqual(code, 1, err)
+                self.assertIn("are not real directories", err)
+                self.assertFalse((self.workflow / "bundle").exists())
+                self.assertFalse((self.workflow / "state.json").exists())
+                path.unlink()
+
+    def test_each_client_gets_its_environment_whatever_it_inherits(self):
+        self.install()
+        linked = self.worktree()
+        os.environ["MARKER"] = "kept"
+        for inherited in ({}, {"CLAUDE_CONFIG_DIR": "/elsewhere", "CODEX_HOME": "/elsewhere"}):
+            os.environ.update(inherited)
+            for name in ("claude-code", "codex"):
+                with self.subTest(name=name, inherited=bool(inherited)):
+                    author = self.session(linked, "--role", "author", name=name)
+                    self.assertStarts(author, name)
+                    self.assertStarts(self.reviewer(linked, name=name), name)
 
     def test_an_image_entry_changes_no_installed_file(self):
         self.install()
@@ -499,6 +576,12 @@ class InstallTests(AdopterCase):
         ):
             with self.subTest(options=options):
                 self.assertRefuses(self.session(self.repo, *options), code=2)
+
+        for options in (("--role", "author"), ("--role", "reviewer", "--reviewed-ref", "HEAD")):
+            for name in (None, "antigravity", "claude"):
+                with self.subTest(options=options, client=name):
+                    result = self.session(self.repo, *options, name=name)
+                    self.assertRefuses(result, "claude-code", "codex", code=2)
 
     def test_tracked_workflow_content_is_refused_by_every_command(self):
         self.install()
@@ -783,6 +866,32 @@ class PatternTests(unittest.TestCase):
         text = ADOPTION.read_text(encoding="utf-8")
         block = text.split("<!-- guarded-patterns -->", 1)[1].split("```")[1]
         self.assertEqual(tuple(block.split()[1:]), install_workflow.GUARDED_PATTERNS)
+
+    def test_consumer_adoption_reproduces_the_client_environments(self):
+        text = ADOPTION.read_text(encoding="utf-8")
+        table = text.split("<!-- client-environments -->", 1)[1].strip().split("\n\n")[0]
+        rows = [
+            [cell.strip().strip("`") for cell in line.strip("|").split("|")]
+            for line in table.splitlines()
+        ]
+        header, _, *body = rows
+        documented = {row[0]: dict(zip(header[1:], row[1:], strict=True)) for row in body}
+        expected = {
+            client: {
+                key: "inherited" if value is None else value.replace("{profile}", "<profile>")
+                for key, value in variables.items()
+            }
+            for client, variables in install_workflow.CLIENT_ENVIRONMENTS.items()
+        }
+        self.assertEqual(documented, expected)
+
+    def test_consumer_adoption_names_every_path_outside_the_profile(self):
+        text = ADOPTION.read_text(encoding="utf-8")
+        section = text.split("### Paths outside the profile", 1)[1].split("\n### ", 1)[0]
+        for path in OUTSIDE_PROFILE:
+            with self.subTest(path=path):
+                self.assertIn(f"`{path}`", section)
+        self.assertNotRegex(text, r"(?i)unset[^.]*(CLAUDE_CONFIG_DIR|CODEX_HOME)|env -u ")
 
     def test_the_example_lock_is_valid(self):
         data = (HERE / "workflow.lock.example.json").read_bytes()

@@ -23,30 +23,37 @@ Use it for every agent session in `samata-ml/workflow` and `samata-ml/web-ml`. T
 
    The script links each `global-skills/*` skill into `$profile/.agents/skills`, makes `$profile/.claude/skills` and `$profile/.gemini/config/skills` links to that directory, and links `subagents/codebase-scout.md` as `$profile/.claude/agents/codebase-scout.md`. It refuses when `HOME` is the account's real home directory or is not an absolute path, writes nothing outside the profile and is safe to rerun.
 
-3. Start the client from the clone with the same `HOME`:
+3. Start the client from the clone with its variables. Claude Code keeps your real `HOME`, because it finds its macOS keychain sign-in through it, and takes its configuration from `CLAUDE_CONFIG_DIR`. Codex takes `HOME`, from which it reads user skills, and `CODEX_HOME`, whose directory must exist:
 
    ```bash
    cd /path/to/clone
-   HOME="$profile" claude
+   CLAUDE_CONFIG_DIR="$profile/.claude" claude
    ```
 
-   Start Codex (`codex`) and Antigravity the same way.
+   ```bash
+   cd /path/to/clone
+   mkdir -p "$profile/.codex"
+   HOME="$profile" CODEX_HOME="$profile/.codex" codex
+   ```
 
-4. Sign in under the profile. A client keeps its sign-in state under its home, so the first session in a new profile asks you to sign in. Do not copy credentials from your real home directory into the profile.
+4. Sign in under the profile. A client keeps its sign-in state with its configuration under the profile, so the first session in a new profile asks you to sign in. Do not copy credentials from your real home directory into the profile.
 
 ## Supported clients
 
-The supported clients are Claude Code, Codex and Antigravity, the three that `bootstrap.sh` documents in the legacy hub. A client is supported only after both checks pass:
+The supported clients are Claude Code and Codex. Antigravity, the third client that `bootstrap.sh` documents in the legacy hub, is unsupported for clone-local sessions: the [certification machine](consumer-adoption.md#client-certification) had no command-line launcher for it. A client is supported only after both checks pass:
 
-1. It signs in and runs a session with `HOME` set to the profile.
+1. It signs in and runs a session with that client's environment (recipe step 3).
 2. In that session each lifecycle skill resolves through a link into the clone, and no skill resolves through the account's real home directory.
 
 To check the second point, list the skills the client reports, then run `readlink -f "$profile/.agents/skills/<skill>"` for each lifecycle skill and confirm it ends in the clone's `global-skills/<skill>`. Check that the real home directory's own skill directories (`~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills`) do not appear in the client's reported skill locations.
 
 A client that cannot sign in under the profile, or that still reads skills from the real home directory, is unsupported for new-hub sessions until the Dev Container exists. List it as unsupported in the readiness record rather than using it.
 
-How each client locates skills, through a home override or its own configuration variable, is not assumed here. If `HOME` alone is not enough for a client, record the extra variable that the client documents and check it the same way.
+How each client locates skills, through a home override or its own configuration variable, is not assumed here. Each client's variables are recorded here and checked the same way:
+
+- Claude Code: the real `HOME`, with `CLAUDE_CONFIG_DIR="$profile/.claude"`.
+- Codex: `HOME="$profile"`, with `CODEX_HOME="$profile/.codex"`.
 
 ## After the clone-local install
 
-Adopting repositories use the [clone-local workflow install](consumer-adoption.md#clone-local-workflow-install): `install_workflow.py` builds the profile in the clone's `.workflow/profile/`, and `session` sets `HOME` to it. This hub keeps `scripts/dev/profile-skills.py`, because its sessions use the skills of the clone they work in.
+Adopting repositories use the [clone-local workflow install](consumer-adoption.md#clone-local-workflow-install): `install_workflow.py` builds the profile in the clone's `.workflow/profile/`, and `session` sets each [client's variables](consumer-adoption.md#client-environment) to point into it. Adopters use the installer. This hub keeps `scripts/dev/profile-skills.py`, because its sessions use the skills of the clone they work in.
