@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A pull request is reviewed only when its issue is labelled `accepted`. A maintainer accepts the scope first. Keep credentials and private records out of this proposal.
+        A pull request is reviewed only when its issue is labelled `accepted`. A maintainer accepts the scope first. A bug fix pull request also includes a failing regression test. Keep credentials and private records out of this proposal.
   - type: textarea
     id: outcome
     attributes:

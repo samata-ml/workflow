@@ -16,7 +16,7 @@ The project's original work is distributed under the Apache License 2.0 (see the
 
 ## Developer Certificate of Origin
 
-Every commit is signed off under the [Developer Certificate of Origin 1.1](https://developercertificate.org/). Sign off with `git commit -s`. The trailer must read exactly `Signed-off-by: <author name> <<author email>>` and match the commit author.
+Every commit is signed off under the [Developer Certificate of Origin 1.1](https://developercertificate.org/). When the governance repository releases its AI policy, which carries the DCO wording, the pinned release of that policy replaces this link. Sign off with `git commit -s`. The trailer must read exactly `Signed-off-by: <author name> <<author email>>` and match the commit author.
 
 Agents never add the trailer. If you used an agent, review its commits yourself, then sign them off with `git rebase --signoff <base>` before you open the pull request. A pull request opened by a listed maintainer is exempt only for commits authored with a listed maintainer email.
 
