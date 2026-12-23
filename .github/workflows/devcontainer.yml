@@ -43,20 +43,6 @@ jobs:
         run: |
           docker build --pull --no-cache --platform "$PLATFORM" \
             --build-arg TOOLCHAIN_MODE=resolve -t workflow-resolve devcontainer/base
-      - name: Print the installed tool versions as vscode
-        id: tool_versions
-        run: |
-          docker run --rm --pull never --user vscode workflow-resolve bash -euo pipefail -c '
-            id
-            uname -m
-            bun --version
-            node --version
-            npm --version
-            python3 --version
-            git --version
-            dprint --version
-            ruff --version
-          '
       - name: Print the resolution block
         id: resolution_block
         run: |
@@ -79,6 +65,73 @@ jobs:
             cat "$RUNNER_TEMP/resolution.txt"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+      - name: Build the base from the committed lock
+        id: locked_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-fixture-base devcontainer/base
+      - name: Compare the locked build's report with the lock
+        id: lock_match
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-fixture-base \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/locked-report.json"
+          python3 -I -B devcontainer/base/install_toolchain.py --compare \
+            --lock devcontainer/base/toolchain.lock.json \
+            --report "$RUNNER_TEMP/locked-report.json" | tee "$RUNNER_TEMP/compare.txt"
+          grep -Fx "MATCH $PLATFORM" "$RUNNER_TEMP/compare.txt"
+      - name: Check the locked tool versions as vscode
+        id: tool_versions
+        run: |
+          set -euo pipefail
+          python3 -I - devcontainer/base/toolchain.lock.json >"$RUNNER_TEMP/expected.txt" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              pins = json.load(handle)["platforms"][os.environ["PLATFORM"]]["artifacts"]
+          for tool in ("bun", "node", "dprint", "ruff"):
+              print(f"{tool}={pins[tool]['version']}")
+          PY
+          docker run --rm --pull never --user vscode workflow-fixture-base bash -euo pipefail -c '
+            id >&2
+            uname -m >&2
+            npm --version >&2
+            python3 --version >&2
+            git --version >&2
+            bun=$(bun --version)
+            node=$(node --version)
+            dprint=$(dprint --version)
+            ruff=$(ruff --version)
+            echo "bun=$bun"
+            echo "node=${node#v}"
+            echo "dprint=${dprint#dprint }"
+            echo "ruff=${ruff#ruff }"
+          ' >"$RUNNER_TEMP/actual.txt"
+          cat "$RUNNER_TEMP/actual.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/actual.txt"
+      - name: Refuse an altered artifact checksum
+        id: bad_checksum_refused
+        run: |
+          set -euo pipefail
+          context="$RUNNER_TEMP/bad-checksum-context"
+          cp -R devcontainer/base "$context"
+          python3 -I - "$context/toolchain.lock.json" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              lock = json.load(handle)
+          lock["platforms"][os.environ["PLATFORM"]]["artifacts"]["ruff"]["sha256"] = "0" * 64
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump(lock, handle)
+          PY
+          if docker build --no-cache --progress plain --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-bad-checksum "$context" \
+            >"$RUNNER_TEMP/bad-checksum.log" 2>&1; then
+            echo "the build with an altered checksum succeeded" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/bad-checksum.log"
+          grep -F "install_toolchain: checksum mismatch for ruff" "$RUNNER_TEMP/bad-checksum.log"
       - name: Print the evidence block
         if: always()
         env:
@@ -86,14 +139,17 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
           CHECK_RESOLVE_BUILD: ${{ steps.resolve_build.outcome }}
-          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
           CHECK_RESOLUTION_BLOCK: ${{ steps.resolution_block.outcome }}
+          CHECK_LOCKED_BUILD: ${{ steps.locked_build.outcome }}
+          CHECK_LOCK_MATCH: ${{ steps.lock_match.outcome }}
+          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
+          CHECK_BAD_CHECKSUM_REFUSED: ${{ steps.bad_checksum_refused.outcome }}
         run: |
           set -uo pipefail
           verdict() {
             if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
           }
-          image_arch=$(docker run --rm --pull never --user vscode workflow-resolve uname -m) ||
+          image_arch=$(docker run --rm --pull never --user vscode workflow-fixture-base uname -m) ||
             image_arch=none
           {
             echo "workflow-devcontainer-evidence v1"
@@ -106,8 +162,11 @@ jobs:
             echo "image_arch=$image_arch"
             echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
             echo "check.resolve_build=$(verdict "$CHECK_RESOLVE_BUILD")"
-            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
             echo "check.resolution_block=$(verdict "$CHECK_RESOLUTION_BLOCK")"
+            echo "check.locked_build=$(verdict "$CHECK_LOCKED_BUILD")"
+            echo "check.lock_match=$(verdict "$CHECK_LOCK_MATCH")"
+            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
+            echo "check.bad_checksum_refused=$(verdict "$CHECK_BAD_CHECKSUM_REFUSED")"
             echo "result=$(verdict "$JOB_STATUS")"
           } >"$RUNNER_TEMP/evidence.txt"
           cat "$RUNNER_TEMP/evidence.txt"
@@ -146,20 +205,6 @@ jobs:
         run: |
           docker build --pull --no-cache --platform "$PLATFORM" \
             --build-arg TOOLCHAIN_MODE=resolve -t workflow-resolve devcontainer/base
-      - name: Print the installed tool versions as vscode
-        id: tool_versions
-        run: |
-          docker run --rm --pull never --user vscode workflow-resolve bash -euo pipefail -c '
-            id
-            uname -m
-            bun --version
-            node --version
-            npm --version
-            python3 --version
-            git --version
-            dprint --version
-            ruff --version
-          '
       - name: Print the resolution block
         id: resolution_block
         run: |
@@ -182,6 +227,73 @@ jobs:
             cat "$RUNNER_TEMP/resolution.txt"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+      - name: Build the base from the committed lock
+        id: locked_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-fixture-base devcontainer/base
+      - name: Compare the locked build's report with the lock
+        id: lock_match
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-fixture-base \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/locked-report.json"
+          python3 -I -B devcontainer/base/install_toolchain.py --compare \
+            --lock devcontainer/base/toolchain.lock.json \
+            --report "$RUNNER_TEMP/locked-report.json" | tee "$RUNNER_TEMP/compare.txt"
+          grep -Fx "MATCH $PLATFORM" "$RUNNER_TEMP/compare.txt"
+      - name: Check the locked tool versions as vscode
+        id: tool_versions
+        run: |
+          set -euo pipefail
+          python3 -I - devcontainer/base/toolchain.lock.json >"$RUNNER_TEMP/expected.txt" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              pins = json.load(handle)["platforms"][os.environ["PLATFORM"]]["artifacts"]
+          for tool in ("bun", "node", "dprint", "ruff"):
+              print(f"{tool}={pins[tool]['version']}")
+          PY
+          docker run --rm --pull never --user vscode workflow-fixture-base bash -euo pipefail -c '
+            id >&2
+            uname -m >&2
+            npm --version >&2
+            python3 --version >&2
+            git --version >&2
+            bun=$(bun --version)
+            node=$(node --version)
+            dprint=$(dprint --version)
+            ruff=$(ruff --version)
+            echo "bun=$bun"
+            echo "node=${node#v}"
+            echo "dprint=${dprint#dprint }"
+            echo "ruff=${ruff#ruff }"
+          ' >"$RUNNER_TEMP/actual.txt"
+          cat "$RUNNER_TEMP/actual.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/actual.txt"
+      - name: Refuse an altered artifact checksum
+        id: bad_checksum_refused
+        run: |
+          set -euo pipefail
+          context="$RUNNER_TEMP/bad-checksum-context"
+          cp -R devcontainer/base "$context"
+          python3 -I - "$context/toolchain.lock.json" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              lock = json.load(handle)
+          lock["platforms"][os.environ["PLATFORM"]]["artifacts"]["ruff"]["sha256"] = "0" * 64
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump(lock, handle)
+          PY
+          if docker build --no-cache --progress plain --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-bad-checksum "$context" \
+            >"$RUNNER_TEMP/bad-checksum.log" 2>&1; then
+            echo "the build with an altered checksum succeeded" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/bad-checksum.log"
+          grep -F "install_toolchain: checksum mismatch for ruff" "$RUNNER_TEMP/bad-checksum.log"
       - name: Print the evidence block
         if: always()
         env:
@@ -189,14 +301,17 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
           CHECK_RESOLVE_BUILD: ${{ steps.resolve_build.outcome }}
-          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
           CHECK_RESOLUTION_BLOCK: ${{ steps.resolution_block.outcome }}
+          CHECK_LOCKED_BUILD: ${{ steps.locked_build.outcome }}
+          CHECK_LOCK_MATCH: ${{ steps.lock_match.outcome }}
+          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
+          CHECK_BAD_CHECKSUM_REFUSED: ${{ steps.bad_checksum_refused.outcome }}
         run: |
           set -uo pipefail
           verdict() {
             if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
           }
-          image_arch=$(docker run --rm --pull never --user vscode workflow-resolve uname -m) ||
+          image_arch=$(docker run --rm --pull never --user vscode workflow-fixture-base uname -m) ||
             image_arch=none
           {
             echo "workflow-devcontainer-evidence v1"
@@ -209,8 +324,11 @@ jobs:
             echo "image_arch=$image_arch"
             echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
             echo "check.resolve_build=$(verdict "$CHECK_RESOLVE_BUILD")"
-            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
             echo "check.resolution_block=$(verdict "$CHECK_RESOLUTION_BLOCK")"
+            echo "check.locked_build=$(verdict "$CHECK_LOCKED_BUILD")"
+            echo "check.lock_match=$(verdict "$CHECK_LOCK_MATCH")"
+            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
+            echo "check.bad_checksum_refused=$(verdict "$CHECK_BAD_CHECKSUM_REFUSED")"
             echo "result=$(verdict "$JOB_STATUS")"
           } >"$RUNNER_TEMP/evidence.txt"
           cat "$RUNNER_TEMP/evidence.txt"

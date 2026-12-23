@@ -38,6 +38,7 @@ def load_installer():
 toolchain = load_installer()
 INPUTS_BYTES = (BASE / "toolchain.inputs.json").read_bytes()
 INPUTS = json.loads(INPUTS_BYTES)
+LOCK = BASE / "toolchain.lock.json"
 
 
 def ci_versions() -> dict[str, str]:
@@ -121,6 +122,20 @@ class InputsAndLockTest(unittest.TestCase):
             re.findall(r"^ARG DEBIAN_SNAPSHOT=(\S+)", text, re.M), [INPUTS["debianSnapshot"]]
         )
         self.assertIn("ARG TOOLCHAIN_MODE=locked\n", text)
+        lock = json.loads(LOCK.read_text(encoding="utf-8"))
+        self.assertEqual(
+            (lock["base"], lock["debianSnapshot"]), (INPUTS["base"], INPUTS["debianSnapshot"])
+        )
+
+    def test_real_lock_is_valid_and_matches_inputs_and_ci(self) -> None:
+        lock = toolchain.validate_lock(json.loads(LOCK.read_text(encoding="utf-8")), INPUTS_BYTES)
+        for entry in lock["platforms"].values():
+            toolchain.check_ci_versions(entry, ci_versions())
+
+    def test_real_lock_is_refused_with_altered_inputs(self) -> None:
+        lock = json.loads(LOCK.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(toolchain.ToolchainError, "inputsSha256"):
+            toolchain.validate_lock(lock, INPUTS_BYTES + b"\n")
 
     def test_build_context_admits_only_the_toolchain_files(self) -> None:
         lines = (BASE / ".dockerignore").read_text(encoding="utf-8").split()
@@ -217,6 +232,12 @@ class CommandLineTest(TemporaryCase):
                 self.assertEqual(result.returncode, code, result.stderr)
                 if code:
                     self.assertTrue(result.stderr)
+
+    def test_check_accepts_the_real_lock(self) -> None:
+        for platform in toolchain.PLATFORMS:
+            with self.subTest(platform):
+                result = self.run_script("--check", "--lock", str(LOCK), "--platform", platform)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_import_performs_no_io(self) -> None:
         probe = """
@@ -468,6 +489,15 @@ class WorkflowTest(unittest.TestCase):
                     self.assertRegex(use, r"@[0-9a-f]{40}$")
                 for script in self.run_scripts(job):
                     self.assertNotIn("${{", script)
+
+    def test_architecture_jobs_report_the_locked_checks(self) -> None:
+        checks = ("locked_build", "lock_match", "tool_versions", "bad_checksum_refused")
+        for name in ("devcontainer-amd64", "devcontainer-arm64"):
+            for check in checks:
+                with self.subTest(job=name, check=check):
+                    self.assertIn(f"\n        id: {check}\n", self.jobs[name])
+                    self.assertIn(f"${{{{ steps.{check}.outcome }}}}", self.jobs[name])
+                    self.assertIn(f'echo "check.{check}=', self.jobs[name])
 
     def test_forbidden_constructs(self) -> None:
         code = "\n".join(line.split("#")[0] for line in self.text.splitlines())
