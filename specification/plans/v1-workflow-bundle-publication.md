@@ -1,6 +1,6 @@
 # V1 workflow bundle and container publication handoff
 
-**Status:** ready | **Updated:** 2026-12-23T11:45:57Z
+**Status:** ready | **Updated:** 2026-12-23T20:18:26Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-23T11:45:57Z | **Verification:** approved
 **Verified hash:** sha256:1ac85ef5ca1de34a46feaf59032f315f863ff9dea7a0b64a7d05b2d203f5346f
@@ -209,7 +209,7 @@ R3 needs checking only on the trusted tree, because R2 refuses any symlink chang
 
 ## Escalations
 
-None.
+- [ ] **E1 (T1):** The plan requires scan_root.py over an export holding only the bundle set and fails the build on any finding, but the shipped skills have 17 relative links into docs/ (outside the bundle set), so no real reviewed commit can be built or published. **Decision needed:** How should the bundle handle skill links that leave the bundle set: A rewrite, before the scan, each link whose target is tracked in the commit to https://github.com/samata-ml/workflow/blob/<commit>/<path> (missing targets still fail); B ignore broken-link findings whose target is tracked in the commit (adopters get dead links); or C add the cited docs to the bundle set (they cascade into 11 further findings)? Recommended: A. It needs a plan revision and independent review. **Evidence:** python3 templates/public-release/build_bundle.py --source 8a1729e (and at 1be16a6 with the T1 work present) exits 1 with 17 broken-link findings, first global-skills/create-plan/SKILL.md:70 -> ../../docs/WORKFLOW.md. T1 files are committed in 8a1729e as specified, with release:test 69, github:test 148 and bun run verify passing on fixtures; all T1 acceptance criteria use fixtures and do not cover the real tree. T1 stays unchecked.
 
 ## Review fixes
 
