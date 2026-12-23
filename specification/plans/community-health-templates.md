@@ -134,7 +134,7 @@ Run as `check_community.py templates/community`, and as `check_community.py . --
 
 - [x] All task acceptance criteria are met, and `bun run verify` and `bun run plans:check` pass.
 - [x] Every item under _Specification changes_ is ticked. No unintended paths changed.
-- [ ] Before closure, the rehearsal item in `specification/HUMAN.md` has a "renders as expected: yes" row for each form, the config and the PR template; any "no" becomes a review fix. The adoption item may stay open.
+- [x] Before closure, the rehearsal item in `specification/HUMAN.md` has a "renders as expected: yes" row for each form, the config and the PR template; any "no" becomes a review fix. The adoption item may stay open.
 
 ## Risks and open questions
 
