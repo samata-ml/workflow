@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Scan an exported release root for secrets, private paths, citations and bad links."""
+"""Scan an exported release root for secrets, private paths, citations and bad links.
+
+At the top level of a Git work tree only the files Git would publish are read:
+tracked files and untracked files that are not ignored. Any other root is walked whole.
+"""
 
 import argparse
 import json
 import os
 import pwd
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +21,19 @@ ALLOWLISTABLE = {"citation", "archive-link"}
 # Plan and request closure moves finished documents into these lifecycle archives
 # and repoints links at them, so links into them are expected, not stale.
 LIFECYCLE_ARCHIVES = ("specification/plans/archive/", "specification/requests/archive/")
+# Inherited variables that would point git at another repository than the scanned root.
+GIT_LOCATION = frozenset(
+    (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    )
+)
 
 SECRETS = (
     ("GitHub or npm token", re.compile(r"(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|npm_)\w{20,}")),
@@ -125,12 +143,9 @@ def load_allowlist(root: Path) -> tuple[set[tuple[str, int, str]], list[Finding]
     return exempt, problems
 
 
-def scan_root(root: Path, private_paths: list[str] | None = None) -> list[Finding]:
-    root = Path(root)
-    patterns = [private_pattern(prefix) for prefix in private_paths or [] if prefix]
-    patterns += [private_pattern(home) for home in sorted(home_directories())]
-    exempt, findings = load_allowlist(root)
-
+def walked_files(root: Path) -> list[Path]:
+    """Every file under root in os.walk order, skipping only .git at the root."""
+    paths = []
     for directory, names, files in os.walk(root):
         directory = Path(directory)
         if directory == root:
@@ -138,61 +153,108 @@ def scan_root(root: Path, private_paths: list[str] | None = None) -> list[Findin
             files = [name for name in files if name != ".git"]
         else:
             names.sort()
-        for name in sorted(files):
-            path = directory / name
-            if path.is_symlink() or not path.is_file():
+        paths += [directory / name for name in sorted(files)]
+    return paths
+
+
+def git_output(root: Path, *args: str) -> bytes | None:
+    environment = {key: value for key, value in os.environ.items() if key not in GIT_LOCATION}
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), *args],
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def published_files(root: Path) -> list[Path] | None:
+    """Tracked and unignored untracked files when root is the top of a Git work tree.
+
+    None means root is not a work tree's top level, so the caller walks it instead.
+    Paths come in os.walk order: in each directory, its files by name, then its
+    subdirectories by name.
+    """
+    top = git_output(root, "rev-parse", "--show-toplevel")
+    if not top or Path(os.fsdecode(top.rstrip(b"\n"))).resolve() != root.resolve():
+        return None
+    listed = git_output(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if listed is None:
+        return None
+    names = {os.fsdecode(name) for name in listed.split(b"\0") if name}
+
+    def walk_order(name: str) -> list[tuple[int, str]]:
+        parts = name.split("/")
+        return [(1, part) for part in parts[:-1]] + [(0, parts[-1])]
+
+    return [root / name for name in sorted(names, key=walk_order)]
+
+
+def scan_root(root: Path, private_paths: list[str] | None = None) -> list[Finding]:
+    root = Path(root)
+    patterns = [private_pattern(prefix) for prefix in private_paths or [] if prefix]
+    patterns += [private_pattern(home) for home in sorted(home_directories())]
+    exempt, findings = load_allowlist(root)
+
+    paths = published_files(root)
+    for path in walked_files(root) if paths is None else paths:
+        directory, name = path.parent, path.name
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        relative = path.relative_to(root).as_posix()
+        markdown = name.endswith(".md")
+        yaml = name.endswith((".yml", ".yaml"))
+        fence = ""
+        for number, line in enumerate(text.splitlines(), 1):
+
+            def report(scan: str, message: str) -> None:
+                if (relative, number, scan) not in exempt:
+                    findings.append(Finding(relative, number, scan, message))
+
+            for label, pattern in SECRETS:
+                if pattern.search(line):
+                    report("secret", f"{label} (value withheld)")
+            if any(pattern.search(line) for pattern in patterns):
+                report("private-path", "private path or home directory")
+            cited = PINNED_USES.sub(r"\1", line, count=1) if yaml else line
+            if CITATION.search(cited):
+                report("citation", "repository citation by commit")
+            if not markdown:
                 continue
-            try:
-                text = path.read_bytes().decode("utf-8")
-            except UnicodeDecodeError:
+
+            marker = FENCE.match(line)
+            if marker:
+                if not fence:
+                    fence = marker.group(1)[0] * len(marker.group(1))
+                elif marker.group(1).startswith(fence):
+                    fence = ""
+            for target in link_targets(line, False):
+                link = target_path(target)
+                if "archive" in link.split("/")[:-1] and not in_lifecycle_archive(
+                    root, directory, link
+                ):
+                    report("archive-link", f"link into an archive: {target}")
+            if fence or marker:
                 continue
-            relative = path.relative_to(root).as_posix()
-            markdown = name.endswith(".md")
-            yaml = name.endswith((".yml", ".yaml"))
-            fence = ""
-            for number, line in enumerate(text.splitlines(), 1):
-
-                def report(scan: str, message: str) -> None:
-                    if (relative, number, scan) not in exempt:
-                        findings.append(Finding(relative, number, scan, message))
-
-                for label, pattern in SECRETS:
-                    if pattern.search(line):
-                        report("secret", f"{label} (value withheld)")
-                if any(pattern.search(line) for pattern in patterns):
-                    report("private-path", "private path or home directory")
-                cited = PINNED_USES.sub(r"\1", line, count=1) if yaml else line
-                if CITATION.search(cited):
-                    report("citation", "repository citation by commit")
-                if not markdown:
+            for target in link_targets(line, True):
+                if SCHEME.match(target) or target.startswith("#") or PLACEHOLDER.search(target):
                     continue
-
-                marker = FENCE.match(line)
-                if marker:
-                    if not fence:
-                        fence = marker.group(1)[0] * len(marker.group(1))
-                    elif marker.group(1).startswith(fence):
-                        fence = ""
-                for target in link_targets(line, False):
-                    link = target_path(target)
-                    if "archive" in link.split("/")[:-1] and not in_lifecycle_archive(
-                        root, directory, link
-                    ):
-                        report("archive-link", f"link into an archive: {target}")
-                if fence or marker:
+                link = target_path(target)
+                if not link:
                     continue
-                for target in link_targets(line, True):
-                    if SCHEME.match(target) or target.startswith("#") or PLACEHOLDER.search(target):
-                        continue
-                    link = target_path(target)
-                    if not link:
-                        continue
-                    base = root if link.startswith("/") else directory
-                    resolved = Path(os.path.normpath(base / link.lstrip("/")))
-                    if not resolved.is_relative_to(root) or not os.path.lexists(resolved):
-                        report(
-                            "broken-link", f"relative link does not resolve in the root: {target}"
-                        )
+                base = root if link.startswith("/") else directory
+                resolved = Path(os.path.normpath(base / link.lstrip("/")))
+                if not resolved.is_relative_to(root) or not os.path.lexists(resolved):
+                    report("broken-link", f"relative link does not resolve in the root: {target}")
     return sorted(findings, key=lambda found: (found.path, found.line, found.scan))
 
 

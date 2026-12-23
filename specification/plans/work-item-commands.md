@@ -10,7 +10,7 @@
 
 **Current behaviour:** `plans:records` in `global-skills/create-plan/scripts/plan_records.py` can add, promote and list backlog items, but cannot close one. Agents edit `specification/HUMAN.md` by hand. No script calls `gh` or the GitHub API, so after the cut agents would create, find and close issues through ad hoc commands. Reading and rewriting whole Markdown lists costs agents tokens and invites format errors that reviews then catch.
 
-**Target behaviour:** Short, deterministic commands record work items with one-line output. In `samata-ml/workflow` and the repositories that adopt it, `gh`-backed `work:add`, `work:list` and `work:close` handle `deferred` and `maintainer-action` issues using the label and `Key:` conventions of [v1-github-intake-and-adoption.md](v1-github-intake-and-adoption.md). Adding is idempotent by stable key.
+**Target behaviour:** Short, deterministic commands record work items with one-line output. In `samata-ml/workflow` and the repositories that adopt it, `gh`-backed `work:add`, `work:list` and `work:close` handle `deferred` and `maintainer-action` issues using the label and `Key:` conventions of [v1-github-intake-and-adoption.md](archive/v1-github-intake-and-adoption.md). Adding is idempotent by stable key.
 
 **Why:** Agents spend fewer tokens on work records, and records stay well formed without review churn.
 

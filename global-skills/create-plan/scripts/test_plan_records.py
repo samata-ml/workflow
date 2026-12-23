@@ -178,6 +178,96 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(item.sources, ("first.md", "second.md"))
         self.assertIn("NOOP", records.promote(self.root, "csv-encoding", target, "fixture promote"))
 
+    POINTER = (
+        "This backlog is frozen. Deferred work is tracked in [issues labelled deferred]"
+        "(https://github.com/<owner>/<repo>/issues?q=label%3Adeferred).\n"
+    )
+
+    def freeze(self, data):
+        marker = b"<!-- backlog-format: 1 -->\n"
+        return data.replace(marker, marker + b"\n" + self.POINTER.encode())
+
+    def test_frozen_preamble_parses_only_between_marker_and_first_section(self):
+        unfrozen = records.render_backlog({})
+        self.assertIsNone(records.frozen_backlog(None))
+        self.assertIsNone(records.frozen_backlog(unfrozen))
+        frozen = self.freeze(unfrozen)
+        self.assertEqual(frozen.decode().splitlines()[4], self.POINTER.strip())
+        self.assertEqual(
+            records.frozen_backlog(frozen),
+            "https://github.com/<owner>/<repo>/issues?q=label%3Adeferred",
+        )
+        self.assertEqual(records.parse_backlog(frozen), {})
+        self.assertEqual(records.parse_backlog(unfrozen), records.parse_backlog(frozen))
+        first = (self.POINTER + "\n").encode() + unfrozen
+        with self.assertRaisesRegex(ValueError, "Expected a version 1 backlog"):
+            records.parse_backlog(first)
+        inside = unfrozen.replace(
+            b"## Deferred\n\n", b"## Deferred\n\n" + self.POINTER.encode() + b"\n"
+        )
+        with self.assertRaisesRegex(ValueError, "Malformed backlog table"):
+            records.parse_backlog(inside)
+
+    def test_frozen_backlog_refuses_changes_and_keeps_noops(self):
+        add = lambda key, summary, source: records.put_backlog(
+            self.root, key, summary, [source], "fixture add"
+        )
+        add("csv-encoding", "Future input encoding", "first.md")
+        path = self.root / records.BACKLOG
+        path.write_bytes(self.freeze(path.read_bytes()))
+        frozen = path.read_bytes()
+        refusal = "Backlog is frozen; record deferred work as an issue: https://github.com/"
+        with self.assertRaisesRegex(ValueError, refusal):
+            add("new-key", "Other work", "second.md")
+        with self.assertRaisesRegex(ValueError, refusal):
+            add("csv-encoding", "Future input encoding", "second.md")
+        self.assertEqual(path.read_bytes(), frozen)
+        self.assertEqual(
+            add("csv-encoding", "Future input encoding", "first.md"), "NOOP: csv-encoding"
+        )
+        self.assertEqual(path.read_bytes(), frozen)
+
+        target = records.BACKLOG.parent / "encoding.md"
+        (self.root / target).write_text(
+            "# CSV encoding\n\n**Status:** draft | **Updated:** 2026-11-25T10:00:00Z\n"
+            "**Authors:** Agent (Model) | **Created:** 2026-11-25T10:00:00Z\n"
+            "**Verified by:** — | **Verified:** — | **Verification:** pending\n"
+            "**Verified hash:** —\n**Implementation verified by:** — | **Implementation verified:** —\n\n"
+            "[Backlog](BACKLOG.md#csv-encoding)\n"
+        )
+        (self.root / target.parent / "README.md").write_text(
+            "| Plan | Status | Authors | Reviewer | Description |\n| --- | --- | --- | --- | --- |\n"
+            "| [encoding](encoding.md) | draft | Agent (Model) | — | Encodings |\n"
+        )
+        with self.assertRaisesRegex(ValueError, refusal):
+            records.promote(self.root, "csv-encoding", target, "fixture promote")
+        self.assertEqual(path.read_bytes(), frozen)
+
+        # A recorded promotion stays a no-op once frozen.
+        path.write_bytes(records.render_backlog(records.parse_backlog(frozen)))
+        records.promote(self.root, "csv-encoding", target, "fixture promote")
+        planned = self.freeze(path.read_bytes())
+        path.write_bytes(planned)
+        self.assertEqual(
+            records.promote(self.root, "csv-encoding", target, "fixture promote"),
+            "NOOP: csv-encoding",
+        )
+        self.assertEqual(path.read_bytes(), planned)
+
+        previous = Path.cwd()
+        output = io.StringIO()
+        os.chdir(self.root)
+        try:
+            with (
+                patch.object(sys, "argv", ["plan_records.py", "backlog-list", "--all"]),
+                contextlib.redirect_stdout(output),
+            ):
+                self.assertEqual(records.main(), 0)
+        finally:
+            os.chdir(previous)
+        self.assertIn("csv-encoding", output.getvalue())
+        self.assertEqual(path.read_bytes(), planned)
+
     def test_format_markers_and_receipts(self):
         path = Path("specification/requests/2026-01-01-csv.md")
         receiver = "<!-- request-intake-format: 2 -->\n"

@@ -124,6 +124,27 @@ def parse_backlog(data: bytes | None) -> dict[str, Item]:
     return items
 
 
+FROZEN_MARK = "label%3Adeferred"
+
+
+def frozen_backlog(data: bytes | None) -> str | None:
+    """Return the label-search URL when the backlog preamble marks it frozen, else None."""
+    if data is None:
+        return None
+    text = data.decode("utf-8")
+    preamble = text.split("\n## ", 1)[0]
+    if FROZEN_MARK not in preamble:
+        return None
+    link = re.search(r"https?://[^\s)]*" + re.escape(FROZEN_MARK) + r"[^\s)]*", preamble)
+    return link[0] if link else FROZEN_MARK
+
+
+def refuse_frozen(data: bytes | None) -> None:
+    url = frozen_backlog(data)
+    if url is not None:
+        raise ValueError(f"Backlog is frozen; record deferred work as an issue: {url}")
+
+
 def render_backlog(items: dict[str, Item]) -> bytes:
     sections = [[], []]
     for item in sorted(items.values(), key=lambda row: row.key):
@@ -172,6 +193,7 @@ def put_backlog(root: Path, key: str, summary: str, sources: list[str], command:
             validate_source(source, root)
         if not merge_item(items, key, summary, sources):
             return f"NOOP: {key}"
+        refuse_frozen(original)
         transaction.commit([Change(path, original, render_backlog(items))])
         return f"BACKLOG: {key}"
 
@@ -219,6 +241,7 @@ def promote(root: Path, key: str, target: Path, command: str) -> str:
                 ).is_file()
             ):
                 raise ValueError(f"Archive the source request before promoting {key}")
+        refuse_frozen(original)
         items[key] = replace(item, plan=target.name)
         transaction.commit([Change(path, original, render_backlog(items))])
         return f"PLANNED: {key}"

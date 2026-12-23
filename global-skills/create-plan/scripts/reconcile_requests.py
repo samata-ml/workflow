@@ -487,6 +487,7 @@ def reconcile_changes(
     for source, destination, text in body_moves:
         preserve_request_links(root, source, destination, text, pending)
     if dirty_backlog:
+        backlog.refuse_frozen(original_backlog)
         changes.append(Change(backlog_path, original_backlog, backlog.render_backlog(items)))
     if not defer_links:
         changes = project_request_links(root, changes, moves)

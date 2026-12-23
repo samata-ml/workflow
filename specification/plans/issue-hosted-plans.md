@@ -10,7 +10,7 @@
 
 **Current behaviour:** The plan commands (`plans:review`, `plans:task`, `plans:check`, closure) work on Markdown plan files with a fingerprint, a history sidecar and an index.
 
-**Target behaviour:** After the cut, a plan is an issue, as [v1-github-intake-and-adoption.md](v1-github-intake-and-adoption.md) defines. Commands post a revision comment, record its hash, record reviews and verdicts, set the status label, read tasks for scope checks, link the implementing PRs and close the plan after independent verification. The Project view replaces the index, and the comment trail replaces the history sidecar.
+**Target behaviour:** After the cut, a plan is an issue, as [v1-github-intake-and-adoption.md](archive/v1-github-intake-and-adoption.md) defines. Commands post a revision comment, record its hash, record reviews and verdicts, set the status label, read tasks for scope checks, link the implementing PRs and close the plan after independent verification. The Project view replaces the index, and the comment trail replaces the history sidecar.
 
 **Why:** Planning keeps the independent-review and exact-revision guarantees after plans leave Git.
 
