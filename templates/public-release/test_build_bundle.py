@@ -3,16 +3,19 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_bundle  # noqa: E402
+import scan_root  # noqa: E402
 from export_snapshot import ExportFile  # noqa: E402
 
 BUILD = Path(__file__).with_name("build_bundle.py").resolve()
@@ -33,6 +36,7 @@ OUTSIDE = {
     "global-skills/draft/notes.md": "# No skill file\n",
     "docs/guide.md": "# Guide\n",
 }
+BLOB_URL = "https://github.com/samata-ml/workflow/blob/"
 
 
 class BuildBundleTests(unittest.TestCase):
@@ -147,6 +151,68 @@ class BuildBundleTests(unittest.TestCase):
                 stream.read(1)
                 self.assertEqual(stream.mtime, 0)
 
+    def test_links_leaving_the_bundle_are_pinned_to_the_built_commit(self):
+        template = (
+            "[inline]({guide}#part) and [again]({guide})\r\n"
+            "[angle](<{guide}>)\n"
+            "[reference]: {guide}\n"
+            "[root]({root})\n"
+            "[spaced](<{spaced}>) `code` [after span]({guide})\n"
+            "[bundled](SKILL.md) [url](https://example.invalid/a) [fragment](#part)\n"
+            "`[span](../../docs/guide.md)`\n"
+            "```\n[fenced](../../docs/guide.md)\n```\n"
+        )
+        relative = {
+            "guide": "../../docs/guide.md",
+            "root": "/docs/guide.md",
+            "spaced": "../../docs/a b.md",
+        }
+        self.write("docs/a b.md", "# Spaced\n")
+        self.write("global-skills/alpha/links.md", template.format(**relative))
+        commit = self.save()
+        status = self.git("status", "--porcelain", "--untracked-files=all")
+        index = (self.repo / ".git/index").read_bytes()
+        sources = {
+            path: (self.repo / path).read_bytes() for path in self.git("ls-files").split("\n")
+        }
+
+        result, bundle, _ = self.build(commit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with tarfile.open(bundle, "r:gz") as archive:
+            content = archive.extractfile("global-skills/alpha/links.md").read()
+            listed = json.load(archive.extractfile("bundle-manifest.json"))
+
+        guide = f"{BLOB_URL}{commit}/docs/guide.md"
+        expected = template.format(
+            guide=guide, root=guide, spaced=f"{BLOB_URL}{commit}/docs/a%20b.md"
+        ).encode("utf-8")
+        self.assertEqual(content, expected)
+        digests = {entry["path"]: entry["sha256"] for entry in listed["files"]}
+        self.assertEqual(
+            digests["global-skills/alpha/links.md"], hashlib.sha256(expected).hexdigest()
+        )
+        self.assertEqual(self.git("rev-parse", "HEAD"), commit)
+        self.assertEqual((self.repo / ".git/index").read_bytes(), index)
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), status)
+        for path, original in sources.items():
+            self.assertEqual((self.repo / path).read_bytes(), original, path)
+
+    def test_links_that_cannot_be_pinned_stay_and_fail_the_scan(self):
+        targets = (
+            "../../docs/absent.md",
+            "../../docs",
+            "../../docs/guide.md?raw=1",
+            "../../../outside.md",
+        )
+        for target in targets:
+            with self.subTest(target=target):
+                self.write("global-skills/alpha/links.md", f"[link]({target})\n")
+                result, bundle, _ = self.build(self.save())
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("[broken-link]", result.stderr)
+                self.assertIn(f"does not resolve in the root: {target}\n", result.stderr)
+                self.assertFalse(bundle.exists())
+
     def test_symlink_in_the_bundle_set_is_refused(self):
         (self.repo / "global-skills/alpha/link.md").symlink_to("SKILL.md")
         self.assertRefused(self.save(), "unsafe copied symlink")
@@ -169,6 +235,66 @@ class BuildBundleTests(unittest.TestCase):
             build_bundle.pack(
                 [ExportFile("docs/guide.md", "100644", b"# Guide\n")], {"alpha"}, self.commit, 0
             )
+
+
+class RealTreeBundleTests(unittest.TestCase):
+    """Build this repository's own `HEAD`, so a shipped link that no rewrite can fix fails."""
+
+    def git(self, *args: str) -> bytes:
+        result = subprocess.run(
+            ["git", *args], cwd=self.root, env=self.environment, capture_output=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_head_commit_builds_with_pinned_links_and_no_findings(self):
+        # The user's Git configuration stays, so a checkout's `safe.directory` applies.
+        self.environment = {
+            key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+        }
+        self.environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        self.root = BUILD.parent
+        self.root = Path(os.fsdecode(self.git("rev-parse", "--show-toplevel").rstrip(b"\n")))
+        commit = self.git("rev-parse", "HEAD").decode("ascii").strip()
+        tracked = set(
+            self.git("ls-tree", "-r", "-z", "--name-only", commit).decode("utf-8").split("\0")
+        )
+        url = re.compile(re.escape(BLOB_URL) + r"[^\s)>\]`\"']+")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary).resolve()
+            command = [sys.executable, str(BUILD), "--source", commit]
+            command += ["--bundle", str(base / "bundle.tar.gz")]
+            command += ["--release-manifest", str(base / "release.json")]
+            result = subprocess.run(
+                command, cwd=self.root, env=self.environment, capture_output=True, text=True
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            extracted = base / "bundle"
+            with tarfile.open(base / "bundle.tar.gz", "r:gz") as archive:
+                archive.extractall(extracted, filter="data")
+            self.assertEqual(scan_root.scan_root(extracted), [])
+            listed = json.loads((extracted / "bundle-manifest.json").read_bytes())
+            self.assertEqual(listed["commit"], commit)
+
+            rewritten = 0
+            for entry in listed["files"]:
+                path = entry["path"]
+                content = (extracted / path).read_bytes()
+                original = self.git("cat-file", "blob", f"{commit}:{path}")
+                if content == original:
+                    continue
+                before = url.findall(original.decode("utf-8"))
+                added = [
+                    link for link in url.findall(content.decode("utf-8")) if link not in before
+                ]
+                self.assertTrue(added, path)
+                rewritten += len(added)
+                for link in added:
+                    pinned, _, name = link.removeprefix(BLOB_URL).partition("/")
+                    self.assertEqual(pinned, commit, link)
+                    self.assertIn(unquote(name.partition("#")[0]), tracked, link)
+            self.assertGreater(rewritten, 0)
 
 
 if __name__ == "__main__":

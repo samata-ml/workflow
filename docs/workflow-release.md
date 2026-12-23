@@ -16,6 +16,22 @@ dispatches it and approves it.
 builds of one commit are byte-identical. It runs `scan_root.py` over the bundle set and refuses to
 build on any finding.
 
+## Links in the bundle
+
+Installed skills link to documents that the bundle does not hold. Before the scan,
+`build_bundle.py` rewrites each such link in a bundled `.md` file to
+`https://github.com/samata-ml/workflow/blob/<full commit>/<repository path>`, keeping any
+`#fragment`. Every rewritten link names the reviewed commit the bundle was built from, so an
+adopter reads the text that was reviewed with its skills. Following one needs access to
+`github.com`. These files therefore differ from their blobs at the commit, and
+`bundle-manifest.json` records the digests of the rewritten bytes.
+
+Only an inline or reference-definition link whose target is a file in that commit and lies outside
+the bundle is rewritten. Links inside the bundle, absolute URLs and text in code blocks or code
+spans stay unchanged. A link to a path the commit lacks, to a directory, with a `?` query or out of
+the repository also stays unchanged, and the strict scan still fails the build on it. So does a
+link into an `archive` directory. The source checkout is never written.
+
 ## One-time environment setup
 
 The maintainer does this once in the repository's GitHub settings, before the first release.

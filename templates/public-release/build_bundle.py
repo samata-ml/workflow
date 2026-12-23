@@ -10,11 +10,14 @@ import gzip
 import hashlib
 import io
 import json
+import posixpath
 import re
 import sys
 import tarfile
 import tempfile
+from dataclasses import replace
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -68,6 +71,92 @@ def export_bundle_set(source: str) -> tuple[list[ExportFile], set[str]]:
         for path in tree
     }
     return export_files(source, manifest), skills
+
+
+def link_spans(line: str) -> list[tuple[int, int]]:
+    """Return the spans in `line` of the link targets that the broken-link scan examines."""
+    # The scan drops code spans before matching, so match the same text and map back.
+    removed = [match.span() for match in scan_root.CODE_SPAN.finditer(line)]
+    kept = [i for i in range(len(line)) if not any(start <= i < end for start, end in removed)]
+    text = "".join(line[i] for i in kept)
+    matches = list(scan_root.INLINE_LINK.finditer(text))
+    reference = scan_root.REFERENCE_LINK.match(text)
+    if reference:
+        matches.append(reference)
+    spans = set()
+    for match in matches:
+        start, end = match.span(1)
+        target = match.group(1)
+        if target.startswith("<"):
+            inner = target[1:-1]
+            start += 1 + len(inner) - len(inner.lstrip())
+            end = start + len(inner.strip())
+        # A target split by a code span is left alone, so the scan still judges it.
+        if start < end and kept[end - 1] - kept[start] == end - 1 - start:
+            spans.add((kept[start], kept[end - 1] + 1))
+    return sorted(spans)
+
+
+def pinned_url(target: str, directory: str, present: set[str], tree: dict, commit: str) -> str:
+    """Return the commit-pinned URL for `target`, or `target` itself when it must not change."""
+    if (
+        "?" in target
+        or target.startswith("#")
+        or scan_root.SCHEME.match(target)
+        or scan_root.PLACEHOLDER.search(target)
+    ):
+        return target
+    link = scan_root.target_path(target)
+    if not link:
+        return target
+    base = "" if link.startswith("/") else directory
+    path = posixpath.normpath(posixpath.join(base, link.lstrip("/")))
+    if path in present or tree.get(path, ("",))[0] not in {*REGULAR_MODES, "120000"}:
+        return target
+    _, marker, fragment = target.partition("#")
+    return (
+        f"https://github.com/{REPOSITORY}/blob/{commit}/{quote(path, safe='/')}{marker}{fragment}"
+    )
+
+
+def rewrite_links(files: list[ExportFile], tree: dict, commit: str) -> list[ExportFile]:
+    """Point Markdown links that leave the bundle at the same file in `commit` on GitHub.
+
+    Only targets that are files of the commit change; a broken link stays for the scan.
+    """
+    present = set()
+    for file in files:
+        parts = file.path.split("/")
+        present.update("/".join(parts[:depth]) for depth in range(1, len(parts) + 1))
+    rewritten = []
+    for file in files:
+        try:
+            text = file.content.decode("utf-8") if file.path.endswith(".md") else None
+        except UnicodeDecodeError:
+            text = None
+        if text is None:
+            rewritten.append(file)
+            continue
+        directory = posixpath.dirname(file.path)
+        fence = ""
+        lines = []
+        for piece in text.splitlines(keepends=True):
+            line = piece.splitlines()[0]
+            ending = piece[len(line) :]
+            marker = scan_root.FENCE.match(line)
+            if marker:
+                if not fence:
+                    fence = marker.group(1)[0] * len(marker.group(1))
+                elif marker.group(1).startswith(fence):
+                    fence = ""
+            if not (fence or marker):
+                # Right to left, so earlier spans keep their positions.
+                for start, end in reversed(link_spans(line)):
+                    url = pinned_url(line[start:end], directory, present, tree, commit)
+                    line = line[:start] + url + line[end:]
+            lines.append(line + ending)
+        rewritten.append(replace(file, content="".join(lines).encode("utf-8")))
+    return rewritten
 
 
 def scan_files(files: list[ExportFile]) -> None:
@@ -149,6 +238,7 @@ def build(source: str, bundle_path: Path, manifest_path: Path) -> None:
     if not re.fullmatch(r"[a-f0-9]{40}", source) or git("cat-file", "-t", source) != b"commit\n":
         raise ValueError("source must be a full Git commit ID")
     files, skills = export_bundle_set(source)
+    files = rewrite_links(files, tree_entries(source), source)
     scan_files(files)
     mtime = int(git("show", "--no-patch", "--format=%ct", source))
     bundle = pack(files, skills, source, mtime)
