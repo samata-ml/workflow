@@ -47,7 +47,7 @@ Execute the **approved plan** strictly without unrequested refactoring. Inspect 
    ```sh
    bun run plans:task specification/plans/<name>.md --complete <ID> --agent '<Agent>' --model '<actual model>' --evidence '<commands run, real pass/fail results, changed paths>'
    ```
-   `--complete` ticks only that item, appends one log row and keeps the fingerprint; it never runs acceptance tests, stages or commits.
+   `--complete` ticks only that item, appends one log row and keeps the fingerprint; it never runs acceptance tests, stages or commits. Run at most one `--complete` per plan at a time, never from parallel sessions: atomic replacement is not a concurrency lock.
    - **No hand-editing T/R progress or log:** Never manually edit `Tn` acceptance checkboxes, `**Progress:**`, `Rn` checkboxes, or `Tn`/`Rn` rows in `## Implementation and verification log`; use `--complete`.
    - **Manual non-task updates:** Still update `## Specification changes`, `## Verification and definition of done`, `## Escalations` (when blocked) manually.
    - Stage explicit task paths only (plus the plan's `history/<slug>.md` sidecar when it has one), commit using `{slug} {ID}: {summary}`, and run `bun run git:land plan/<slug>`. On `BLOCKED`, stop and report the message, unless the output ends with `REMEDY: agent:`, which you follow once ([§ Wrapper remedies](references/reporting.md#wrapper-remedies)). For sync, explicit-path `git add`, `git commit` and land, follow root `AGENTS.md` § Git workflow "Git write denial and approval".

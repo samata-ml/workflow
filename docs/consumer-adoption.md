@@ -85,7 +85,7 @@ Then the maintainer completes these steps in order for that repository. The agen
 4. Write the migration ledger in the legacy private checkout, never in a public repository. Its schema, checker and a synthetic fixture are `templates/public-release/migration_ledger.py` and `templates/public-release/fixtures/migration/`.
 5. Run `python3 templates/public-release/migration_ledger.py check <ledger> --root <owner>/<repo>=<checkout> [--root ...]` there, with one `--root` for each source repository the ledger cites.
 6. Approve each public text (title and body) for disclosure.
-7. Capture existing issues with `gh issue list --state all --json number,url,body` for each owning repository, concatenate the outputs into one JSON array, and run `python3 templates/public-release/migration_ledger.py plan <ledger> --existing <issues.json>`.
+7. Capture existing issues with `gh issue list --repo <owner>/<repo> --state all --limit 10000 --json number,url,body` for each owning repository (without `--limit`, `gh` returns only the 30 most recent issues and an older keyed issue would be missed), concatenate the outputs into one JSON array, and run `python3 templates/public-release/migration_ledger.py plan <ledger> --existing <issues.json>`.
 8. Create the issues by hand until [work-item-commands.md](../specification/plans/work-item-commands.md) lands, following `create` lines and reusing `reuse` lines.
 9. Record each new URL in its ledger record.
 10. Add the pointer sentences to `BACKLOG.md` and `HUMAN.md` as [Frozen files and the migration switch](WORKFLOW.md#public-issue-intake) quotes them.
