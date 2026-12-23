@@ -1,6 +1,6 @@
 # Public GitHub issue intake and sibling adoption
 
-**Status:** ready | **Updated:** 2026-12-23T12:19:52Z
+**Status:** implemented | **Updated:** 2026-12-23T12:20:06Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-23T10:44:54Z | **Verification:** approved
 **Verified hash:** sha256:ae4a5626e6b40763509d985a3f05956ed26dc647f47dc0917a240d9c8a5d6e5c
