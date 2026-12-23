@@ -1,6 +1,6 @@
 # Shared community files and contribution templates
 
-**Status:** ready | **Updated:** 2026-12-23T12:05:07Z
+**Status:** implemented | **Updated:** 2026-12-23T12:05:31Z
 **Authors:** Claude Code (claude-opus-5-5), Codex (GPT-6), Claude Code (claude-sonnet-5-5) | **Created:** 2026-11-30T10:14:26Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-20T21:36:27Z | **Verification:** approved
 **Verified hash:** sha256:eb9b9119b6f74129762f35655b1db7ba3a3016d96b7ca7619d2a5336dbd959bf
@@ -132,8 +132,8 @@ Run as `check_community.py templates/community`, and as `check_community.py . --
 
 ## Verification and definition of done
 
-- [ ] All task acceptance criteria are met, and `bun run verify` and `bun run plans:check` pass.
-- [ ] Every item under _Specification changes_ is ticked. No unintended paths changed.
+- [x] All task acceptance criteria are met, and `bun run verify` and `bun run plans:check` pass.
+- [x] Every item under _Specification changes_ is ticked. No unintended paths changed.
 - [ ] Before closure, the rehearsal item in `specification/HUMAN.md` has a "renders as expected: yes" row for each form, the config and the PR template; any "no" becomes a review fix. The adoption item may stay open.
 
 ## Risks and open questions
