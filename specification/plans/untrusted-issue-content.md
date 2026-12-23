@@ -26,7 +26,7 @@
 **Out of scope**
 
 - Repository-side AI triage, which V1 excludes.
-- The issue forms themselves, which [community-health-templates.md](community-health-templates.md) owns.
+- The issue forms themselves, which [community-health-templates.md](archive/community-health-templates.md) owns.
 
 ## Risks and open questions
 

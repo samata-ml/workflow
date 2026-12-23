@@ -24,4 +24,4 @@ Every `samata-ml` repository passes the [settings baseline](docs/repository-sett
 
 ## Contributing and licence
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). The project is distributed under the [Apache License 2.0](LICENSE).
+Read [CONTRIBUTING.md](CONTRIBUTING.md), the [security policy](SECURITY.md) and the [code of conduct](CODE_OF_CONDUCT.md). The project is distributed under the [Apache License 2.0](LICENSE).
