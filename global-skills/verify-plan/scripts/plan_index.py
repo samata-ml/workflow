@@ -157,3 +157,40 @@ def rewrite(
 
 def render(fields: list[str]) -> str:
     return "| " + " | ".join(fields) + " |\n"
+
+
+def reconcile(main_index: str, plan_index: str, base_index: str, source: str) -> str:
+    """Return MAIN_INDEX with the row for SOURCE taken from PLAN_INDEX.
+
+    The row is replaced in place, or appended at the end of the table when main has none. Any
+    other difference between PLAN_INDEX and BASE_INDEX raises ValueError, as does a table that
+    does not parse, so another plan's row or the surrounding text never changes silently.
+    """
+    name = PurePosixPath(source).name
+    main_lines, main_rows, main_end = parse(main_index)
+    plan_lines, plan_rows, plan_end = parse(plan_index)
+    base_lines, base_rows, base_end = parse(base_index)
+
+    def surround(lines, rows, end):
+        return lines[: end - len(rows) - 2], lines[end:]
+
+    if surround(plan_lines, plan_rows, plan_end) != surround(base_lines, base_rows, base_end):
+        raise ValueError("The plan changed the plan index outside its table rows")
+    if name not in plan_rows:
+        raise ValueError(f"The plan index has no row for {name}")
+    for key in {*plan_rows, *base_rows} - {name}:
+        plan_row, base_row = plan_rows.get(key), base_rows.get(key)
+        if (plan_row is None) != (base_row is None) or (
+            plan_row is not None and plan_lines[plan_row.number] != base_lines[base_row.number]
+        ):
+            raise ValueError(f"The plan changed the plan index row for {key}")
+    row = plan_lines[plan_rows[name].number]
+    if not row.endswith("\n"):
+        row += "\n"
+    if name in main_rows:
+        main_lines[main_rows[name].number] = row
+    else:
+        if main_lines[main_end - 1] and not main_lines[main_end - 1].endswith("\n"):
+            main_lines[main_end - 1] += "\n"
+        main_lines.insert(main_end, row)
+    return "".join(main_lines)

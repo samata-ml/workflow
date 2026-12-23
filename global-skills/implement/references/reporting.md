@@ -81,11 +81,20 @@ Every lifecycle skill ends a session with these headings, in this order. Write a
 The `NEXT: <invocation>` line stays inside `## Next`. Per-skill placement:
 
 - `implement`: the per-task blocks from [`task-report.md`](../assets/task-report.md) under Done; `**Plan outcome:**` under Outcome; escalations as question blocks under Needs your decision; `NEXT: /verify-implementation …` or the started session's link under Next.
-- `verify-implementation`: the requirement audit, commands and results, and R items under Done. The integration request goes under Needs your action as a handoff: reply "integration approved", or run `bun run git:land main --maintainer-approved --worktree <absolute verifier worktree>` in the primary checkout; the verifier's worktree is synced to `plan/<slug>`. Agents never pass `--worktree` in their own commands, and only quote it in this handoff. The maintainer amend hand-off is also written in handoff form.
+- `verify-implementation`: the requirement audit, commands and results, and R items under Done. In the private lane, the integration request goes under Needs your action as a handoff: reply "integration approved", or run `bun run git:land main --maintainer-approved --worktree <absolute verifier worktree>` in the primary checkout; the verifier's worktree is synced to `plan/<slug>`. Agents never pass `--worktree` in their own commands, and only quote it in this handoff. In the pull-request lane (`.github/pr-evidence.json` on `main`), the handoff names `plan/<slug>` at `<head sha>` and `Plan: <archived path> <verified hash>` instead, and the maintainer pushes, opens the pull request and merges it (see Pull-request lane handoffs below). The maintainer amend hand-off is also written in handoff form.
 - `create-plan`: remaining blocking questions under Needs your decision; the `/verify-plan` invocation under Next.
 - `verify-plan`: findings under Done; the next invocation under Next.
 - `finalise-plan`: cycles, findings and the stop reason under Done; manual phase invocations under Needs your action or Next.
 - `review-codebase`: the findings table under Done; authorised stubs under Next.
+
+**Pull-request lane handoffs.** Work with no plan (docs, request decisions) goes under Needs your action as the session branch at its head SHA, based on `main` at the base SHA, with `Plan: none` or the plan path. Plan work after closure is `plan/<slug>` at its head SHA with `Plan: <archived path> <verified hash>`. Plan phases before closure (`create-plan`, `verify-plan`, `implement`) give no pull-request handoff: the work lands on `plan/<slug>` and `NEXT:` names the next phase, which syncs to `plan/<slug>`. When `verify-implementation` finds local `main` is not an ancestor of `plan/<slug>`, it stops before its audit and hands off four numbered steps, each run in the primary checkout:
+
+1. `git -C <primary> pull --ff-only origin main`.
+2. `git worktree add -b session/refresh-<slug>-<main short sha> <primary>/.worktrees/refresh-<slug>-<main short sha> main`.
+3. `bun run git:sync plan/<slug> --refresh-from-main --maintainer-approved --expect-plan <full plan oid> --expect-main <full main oid> --worktree <primary>/.worktrees/refresh-<slug>-<main short sha>`, with both object IDs read with `git rev-parse`, which the maintainer re-reads just before running it.
+4. Reply "refreshed", or paste the `BLOCKED:` output.
+
+After "refreshed" the verifier runs `git:sync plan/<slug>` and audits at the new head. After a code-conflict `BLOCKED:` it records one `main-conflict` R entry per path and `NEXT:` is `implement`. The maintainer then pushes, opens the pull request, merges it and runs `git -C <primary checkout> pull --ff-only origin main` with the absolute path filled in.
 
 ## Wrapper remedies
 
@@ -100,7 +109,7 @@ When `git:sync`, `git:land` or `plans:task` refuse at a listed site, the last st
 Sites (site: refusal → actor, what to do):
 
 - G1: any `GIT WRITE DENIED:` during `git:sync` or `git:land` → operator. Approve the one command for a single replay, or hand off the command and worktree.
-- G2: `git:land main` with non-specification paths and no approval → decision. Ask for maintainer approval; once given, the approved land runs with `--maintainer-approved`.
+- G2: `git:land main` with non-specification paths and no approval → decision. Ask for maintainer approval; once given, the approved land runs with `--maintainer-approved`. In the pull-request lane `git:land main` is refused with an operator remedy, so hand off the branch instead.
 - G3: `git:land` fast-forward failed in the target's holder worktree → operator. Hand off: inspect and resolve the holder's changes, then rerun the land in the session worktree.
 - G4: `git:sync` / `git:land`: tracked changes uncommitted in the session worktree → agent. If every listed path is the session's own, commit them under the normal rules and rerun once; otherwise stop and report the paths.
 - G5: rebase or Git state needs inspection → operator. Hand off inspection of `git -C <root> status`; the wrapper does not clear it.

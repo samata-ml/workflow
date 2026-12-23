@@ -881,13 +881,16 @@ class LandTests(Fixture):
 class PlanFixture(Fixture):
     """A repository whose `main` holds the approved, ready plan `x`."""
 
+    def plan_text(self, template):
+        return template
+
     def setUp(self):
         super().setUp()
         from test_task_gate import PLAN_TEMPLATE, review_gate
 
         self.review = review_gate
         draft = Path(self.temp.name) / "draft.md"
-        draft.write_text(PLAN_TEMPLATE)
+        draft.write_text(self.plan_text(PLAN_TEMPLATE))
         review_gate.record(draft, "submit", "Codex", "GPT-6.1 Sol High", "")
         review_gate.record(draft, "approve", "Claude Code", "Claude Opus 5.5 Extra", "Approved")
         plans = self.primary / "specification/plans"
@@ -1590,6 +1593,25 @@ class PinnedTests(PlanFixture):
         self.assertIn("not clean", result.stderr)
         self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
 
+    def test_private_lane_index_only_conflict_stays_not_clean(self):
+        index = "specification/plans/README.md"
+        old = run(self.primary, "rev-parse", "plan/x")
+        text = (self.session / index).read_text()
+        plan = self.commit(
+            self.session, index, text + "| [p](p.md) | draft | A (M) | — | plan |\n", "x T1: index"
+        )
+        run(self.primary, "update-ref", "refs/heads/plan/x", plan, old)
+        main = self.commit(
+            self.primary, index, text + "| [m](m.md) | draft | A (M) | — | main |\n", "main index"
+        )
+        refresh = Path(self.temp.name) / "refresh"
+        run(self.primary, "worktree", "add", "-b", "session/refresh", str(refresh), "main")
+        result = self.refresh(refresh, plan, main)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Refresh merge is not clean", result.stderr)
+        self.assertNotIn("REMEDY:", result.stderr)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
     def test_publication_refuses_advanced_main_for_both_holder_modes(self):
         candidate, main = self.archive_candidate()
         self.commit(self.primary, "later.txt", "later\n", "later")
@@ -2003,6 +2025,33 @@ class PlanTidyTests(PlanFixture):
         self.assertIn("restore with `git branch plan/x ", applied)
         self.assertNotIn("plan/x", self.branches())
         self.assertNotIn("claude/orphan", self.branches())
+
+    def test_merge_commit_integration_needs_no_log(self):
+        tip = self.archived_plan(integrate=False)
+        run(self.primary, "merge", "--no-ff", "-m", "Merge pull request", "plan/x")
+        self.assertEqual(run(self.primary, "rev-parse", "main^2"), tip)
+        self.assertFalse((self.common() / git_land.INTEGRATIONS).exists())
+        self.assertIn("delete plan branch plan/x (at ", git_land.tidy(self.session))
+        applied = git_land.tidy(self.session, apply=True)
+        self.assertIn("deleted branch plan/x (was ", applied)
+        self.assertNotIn("plan/x", self.branches())
+
+    def test_commit_after_the_merge_keeps_the_plan_branch(self):
+        self.archived_plan(integrate=False)
+        run(self.primary, "merge", "--no-ff", "-m", "Merge pull request", "plan/x")
+        run(
+            self.primary,
+            "update-ref",
+            "refs/heads/plan/x",
+            run(self.primary, "rev-parse", "main^2"),
+        )
+        author = Path(self.temp.name).resolve() / "later"
+        run(self.primary, "worktree", "add", "-b", "claude/later", str(author), "plan/x")
+        self.commit(author, "later.txt", "l\n", "x R1: later")
+        run(self.primary, "update-ref", "refs/heads/plan/x", run(author, "rev-parse", "HEAD"))
+        run(self.primary, "worktree", "remove", "--force", str(author))
+        self.assertNotIn("delete plan branch plan/x", git_land.tidy(self.session))
+        self.assertIn("plan/x", self.branches())
 
     def test_saved_list_with_only_a_plan_branch_and_older_lists(self):
         self.archived_plan()
@@ -3410,6 +3459,700 @@ class RealMissingRefDirectoryTests(Fixture):
         finally:
             heads.chmod(0o755)
         self.assertEqual(run(self.primary, "branch", "--format=%(refname:short)"), before)
+
+
+EVIDENCE = '{"version": 1, "required_checks": [], "optional_checks": []}\n'
+
+
+class PullRequestLaneTests(Fixture):
+    """The pull-request lane: `.github/pr-evidence.json` in the tree of local `main`."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit(self.primary, ".github/pr-evidence.json", EVIDENCE, "activate pull requests")
+        run(self.session, "merge", "--ff-only", "main")
+
+    def state(self):
+        log = self.primary / ".git" / git_land.INTEGRATIONS
+        return (
+            run(self.primary, "rev-parse", "main"),
+            run(self.primary, "status", "--porcelain"),
+            log.exists(),
+        )
+
+    def quoted(self):
+        import shlex
+
+        return shlex.quote(str(self.primary))
+
+    def test_pr_lane_detection_reads_only_the_tree_of_local_main(self):
+        self.assertTrue(git_land.pr_lane(self.session))
+        empty = Path(self.temp.name).resolve() / "empty"
+        empty.mkdir()
+        run(empty, "init", "-b", "main")
+        self.assertFalse(git_land.pr_lane(empty))
+        private = Fixture()
+        private.setUp()
+        self.addCleanup(private.tearDown)
+        self.assertFalse(git_land.pr_lane(private.session))
+        (private.primary / ".github").mkdir()
+        (private.primary / ".github/pr-evidence.json").write_text(EVIDENCE)
+        self.assertFalse(git_land.pr_lane(private.primary))  # working tree only
+        run(private.session, "switch", "-c", "claude/evidence")
+        private.commit(private.session, ".github/pr-evidence.json", EVIDENCE)
+        self.assertFalse(git_land.pr_lane(private.session))  # session branch only
+
+    def test_land_main_is_refused_for_every_kind_of_commit_and_approval(self):
+        for path, text in (("specification/plan.md", "revised\n"), ("src.txt", "changed\n")):
+            head = self.commit(self.session, path, text)
+            before = self.state()
+            for extra in ([], ["--maintainer-approved"], ["--final"], ["--no-cleanup"]):
+                code, out, err = invoke(self.session, ["land", "main", *extra])
+                self.assertEqual(code, 1, err)
+                self.assertTrue(err.startswith("BLOCKED: main changes only through pull requests"))
+                last = err.splitlines()[-1]
+                self.assertTrue(last.startswith("REMEDY: operator:"), err)
+                self.assertIn(f"push claude/session at {head} ", last)
+                self.assertTrue(
+                    last.endswith(f"`git -C {self.quoted()} pull --ff-only origin main`"), last
+                )
+                self.assertEqual(self.state(), before)
+            with self.assertRaises(git_land.Blocked):
+                git_land.land(self.session, "main", approved=True)
+
+    def test_pinned_publication_is_refused_naming_the_plan_branch(self):
+        plan = run(self.primary, "rev-parse", "plan/x")
+        main = run(self.primary, "rev-parse", "main")
+        before = self.state()
+        code, out, err = invoke(
+            self.session,
+            [
+                "land",
+                "main",
+                "--ff-only",
+                "--maintainer-approved",
+                "--from-plan",
+                "plan/x",
+                "--expect-plan",
+                plan,
+                "--expect-main",
+                main,
+                "--expect-main-holder",
+                "primary",
+            ],
+        )
+        self.assertEqual(code, 1, err)
+        self.assertTrue(err.startswith("BLOCKED: main changes only through pull requests"))
+        self.assertIn(f"push plan/x at {plan} ", err.splitlines()[-1])
+        self.assertEqual(self.state(), before)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+    def test_detached_worktree_gets_a_session_branch_then_is_refused(self):
+        detached = Path(self.temp.name).resolve() / "detached"
+        run(self.primary, "worktree", "add", "--detach", str(detached), "main")
+        before = self.state()
+        code, out, err = invoke(detached, ["land", "main", "--maintainer-approved"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(run(detached, "branch", "--show-current"), "session/detached")
+        self.assertIn("push session/detached at ", err.splitlines()[-1])
+        self.assertEqual(self.state(), before)
+
+    def test_create_makes_a_plan_branch_before_the_plan_exists_on_main(self):
+        report = git_land.sync(self.session, "plan/fresh", create=True)
+        self.assertIn("created plan/fresh at main", report)
+        self.assertEqual(
+            run(self.primary, "rev-parse", "plan/fresh"), run(self.primary, "rev-parse", "main")
+        )
+
+    def test_create_refuses_an_archived_plan(self):
+        archive = self.primary / "specification/plans/archive"
+        archive.mkdir(parents=True)
+        (archive / "old.md").write_text("# Old\n")
+        run(self.primary, "add", "--", "specification/plans/archive/old.md")
+        run(self.primary, "commit", "-m", "archive")
+        with self.assertRaisesRegex(git_land.Blocked, "archive/old.md"):
+            git_land.sync(self.session, "plan/old", create=True)
+        self.assertNotIn(
+            "plan/old", run(self.primary, "branch", "--format=%(refname:short)").split()
+        )
+
+    def test_private_lane_still_refuses_a_missing_plan_file(self):
+        private = Fixture()
+        private.setUp()
+        self.addCleanup(private.tearDown)
+        with self.assertRaisesRegex(git_land.Blocked, "has no specification/plans/typo.md"):
+            git_land.sync(private.session, "plan/typo", create=True)
+
+    def test_plan_and_main_syncs_behave_as_in_the_private_lane(self):
+        self.assertIn("already contains main", git_land.sync(self.session, "main"))
+        git_land.sync(self.session, "plan/x")
+        head = self.commit(self.session, "src.txt", "task\n", "x T1: task")
+        self.assertIn("landed 1 commit", git_land.land(self.session, "plan/x"))
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), head)
+
+    def test_sync_notes_a_main_that_is_behind_origin_only_when_it_is(self):
+        note = "NOTE: local main is behind origin/main"
+        self.assertNotIn(note, git_land.sync(self.session, "main"))
+        main = run(self.primary, "rev-parse", "main")
+        run(self.primary, "update-ref", "refs/remotes/origin/main", main)
+        self.assertNotIn(note, git_land.sync(self.session, "main"))
+        run(self.session, "switch", "-c", "claude/ahead")
+        ahead = self.commit(self.session, "other.txt", "o\n", "remote work")
+        run(self.session, "switch", "claude/session")
+        run(self.primary, "update-ref", "refs/remotes/origin/main", ahead)
+        for report in (
+            git_land.sync(self.session, "main"),
+            git_land.sync(self.session, "plan/new", create=True),
+        ):
+            self.assertIn(
+                f"{note}; the maintainer updates it with git -C {self.quoted()} pull", report
+            )
+        self.assertNotIn(note, git_land.sync(self.session, "plan/new", create=True))
+
+    def test_private_lane_prints_no_stale_main_note(self):
+        private = Fixture()
+        private.setUp()
+        self.addCleanup(private.tearDown)
+        run(private.session, "switch", "-c", "claude/other")
+        ahead = private.commit(private.session, "other.txt", "o\n")
+        run(private.primary, "update-ref", "refs/remotes/origin/main", ahead)
+        self.assertNotIn("NOTE: local main", git_land.sync(private.session, "main"))
+
+    def remedy_line(self, text, primary):
+        with mock.patch.object(git_land, "_worktree_records", **primary):
+            with redirect_stderr(io.StringIO()) as err:
+                git_land._print_remedy(("operator", text), ["land", "main"], self.session)
+        return err.getvalue().strip()
+
+    def test_qprimary_expands_to_the_quoted_primary_or_a_literal(self):
+        import shlex
+
+        line = self.remedy_line(
+            "git -C <qprimary> pull; <primary>", {"return_value": [{"worktree": "/a b/it's"}]}
+        )
+        text = line.removeprefix("REMEDY: operator: ")
+        self.assertEqual(shlex.split(text.split(";")[0])[2], "/a b/it's")
+        self.assertTrue(text.endswith("; /a b/it's"))
+        failed = self.remedy_line(
+            "git -C <qprimary> pull; <primary>", {"side_effect": git_land.Blocked("no")}
+        )
+        self.assertEqual(
+            failed, "REMEDY: operator: git -C <primary checkout> pull; the primary checkout"
+        )
+        plain = self.remedy_line("run <cmd> in <root>", {"return_value": [{"worktree": "/p"}]})
+        self.assertEqual(plain, f"REMEDY: operator: run bun run git:land main in {self.session}")
+
+
+GITHUB_FILES = {
+    ".github/pr-evidence.json": json.dumps(
+        {"version": 1, "required_checks": ["verify"], "optional_checks": ["lint"]}
+    ),
+    ".github/MAINTAINERS": "mona mona@example.com\n",
+    ".github/CODEOWNERS": "/protected/ @mona\n",
+}
+VERIFIER = Path(git_land.__file__).resolve().parents[3] / "templates/github/verify_merge.py"
+INDEX_HEAD = (
+    "| Plan | Status | Authors | Reviewer | Description |\n| --- | --- | --- | --- | --- |\n"
+)
+
+
+class LaneRefreshFixture(PlanFixture):
+    """A plan repository with the PR-Evidence files on `main`, and helpers for refresh checks."""
+
+    def activate_pull_requests(self):
+        for name, text in GITHUB_FILES.items():
+            path = self.primary / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        run(self.primary, "add", "--", ".github")
+        run(self.primary, "commit", "-m", "activate pull requests")
+        run(self.session, "merge", "--ff-only", "main")
+        run(self.primary, "branch", "-f", "plan/x", "main")
+
+    def setUp(self):
+        super().setUp()
+        self.activate_pull_requests()
+
+    def cli(self, root, *args):
+        return subprocess.run(
+            [sys.executable, str(Path(git_land.__file__).resolve()), *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+
+    def refresh(self, plan, main, name="refresh"):
+        root = Path(self.temp.name).resolve() / name
+        run(self.primary, "worktree", "add", "-b", f"session/{name}", str(root), "main")
+        return self.cli(
+            root,
+            "sync",
+            "plan/x",
+            "--refresh-from-main",
+            "--maintainer-approved",
+            "--expect-plan",
+            plan,
+            "--expect-main",
+            main,
+        )
+
+    def plan_commit(self, message, status=None, archive=False):
+        """Commit a change to plan x's text and index row on the session; move plan/x to it."""
+        path = self.session / "specification/plans/x.md"
+        index = path.parent / "README.md"
+        old = run(self.primary, "rev-parse", "plan/x")
+        run(self.session, "merge", "--ff-only", old)
+        if archive:
+            text = self.review.substitute_metadata(path.read_text(), status="archived")
+            text = text.replace(
+                "**Implementation verified by:** — | **Implementation verified:** —",
+                "**Implementation verified by:** Closer (Model) | **Implementation verified:** 2026-11-16T00:00:00Z",
+            )
+            (path.parent / "archive").mkdir()
+            path.rename(path.parent / "archive/x.md")
+            (path.parent / "archive/x.md").write_text(text)
+            index.write_text(
+                index.read_text()
+                .replace("(x.md)", "(archive/x.md)")
+                .replace("| ready |", "| archived |")
+            )
+            names = ["x.md", "archive/x.md", "README.md"]
+        else:
+            path.write_text(self.review.substitute_metadata(path.read_text(), status=status))
+            index.write_text(index.read_text().replace("| ready |", f"| {status} |"))
+            names = ["x.md", "README.md"]
+        run(self.session, "add", "--", *[f"specification/plans/{n}" for n in names])
+        run(self.session, "commit", "-m", message)
+        new = run(self.session, "rev-parse", "HEAD")
+        run(self.primary, "update-ref", "refs/heads/plan/x", new, old)
+        return new
+
+    def main_row(self, name="y"):
+        index = self.primary / "specification/plans/README.md"
+        index.write_text(
+            index.read_text() + f"| [{name}]({name}.md) | draft | A (M) | — | {name} |\n"
+        )
+        run(self.primary, "add", "--", "specification/plans/README.md")
+        run(self.primary, "commit", "-m", f"docs: add plan {name}")
+        return run(self.primary, "rev-parse", "main")
+
+    def candidate(self, plan_path, base, head):
+        plan_text = run(self.primary, "show", f"{head}:{plan_path}")
+        digest = re.search(r"^\*\*Verified hash:\*\*\s*(\S+)", plan_text, re.M).group(1)
+        lines = [
+            "PR-Evidence: v1",
+            "Repository: o/r",
+            "Pull-Request: 7",
+            "Issue: none",
+            f"Plan: {plan_path} {digest}",
+            f"Base: {base}",
+            f"Head: {head}",
+            "Governance-Pin: not yet adopted",
+            f"Review: Claude Code (claude-opus-5-5) at {head}",
+            "Code-Owner-Review: not required",
+            "Check: verify PASS https://example.test/run/1",
+            "Check: lint NOT RUN: no linter yet",
+        ]
+        evidence = Path(self.temp.name) / "evidence.txt"
+        evidence.write_text("\n".join(lines) + "\n")
+        return subprocess.run(
+            [
+                sys.executable,
+                str(VERIFIER),
+                "candidate",
+                "--base",
+                base,
+                "--head",
+                head,
+                "--evidence",
+                str(evidence),
+            ],
+            cwd=self.primary,
+            capture_output=True,
+            text=True,
+        )
+
+    def assert_refreshed(self, old_plan, main):
+        merged = run(self.primary, "rev-parse", "plan/x")
+        self.assertEqual(
+            run(self.primary, "rev-list", "--parents", "-n", "1", merged).split()[1:],
+            [old_plan, main],
+        )
+        return merged
+
+
+class RefreshReconcileTests(LaneRefreshFixture):
+    def test_refresh_with_main_advanced_passes_the_candidate_check(self):
+        plan = self.plan_commit("x T1: work", "implemented")
+        main = self.commit(self.primary, "main-only.txt", "main\n", "docs: main moves")
+        result = self.refresh(plan, main)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK: refreshed", result.stdout)
+        merged = self.assert_refreshed(plan, main)
+        check = self.candidate("specification/plans/x.md", main, merged)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def conflicting_index(self, status="implemented", archive=False):
+        plan = self.plan_commit(
+            "x T1: work" if not archive else "x closure: archive", status, archive
+        )
+        main = self.main_row()
+        conflict = subprocess.run(
+            ["git", "-C", str(self.primary), "merge-tree", "--write-tree", plan, main],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(conflict.returncode, 1, "fixture must conflict on the index")
+        return plan, main
+
+    def assert_reconciled(self, plan_path, old_plan, main, name):
+        result = self.refresh(old_plan, main, name)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        merged = self.assert_refreshed(old_plan, main)
+        index = run(self.primary, "show", f"{merged}:specification/plans/README.md")
+        self.assertIn("| [y](y.md) | draft | A (M) | — | y |", index)
+        plan_row = next(
+            l
+            for l in run(
+                self.primary, "show", f"{old_plan}:specification/plans/README.md"
+            ).splitlines()
+            if "[x]" in l
+        )
+        self.assertIn(plan_row, index.splitlines())
+        check = self.candidate(plan_path, main, merged)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("reconciles specification/plans/README.md", check.stdout)
+
+    def test_refresh_reconciles_an_index_conflict(self):
+        plan, main = self.conflicting_index()
+        self.assert_reconciled("specification/plans/x.md", plan, main, "reconcile")
+
+    def test_refresh_reconciles_an_index_conflict_after_closure(self):
+        plan, main = self.conflicting_index(archive=True)
+        self.assert_reconciled("specification/plans/archive/x.md", plan, main, "closed")
+
+    def test_refresh_blocks_when_the_plan_changed_another_row(self):
+        index = self.primary / "specification/plans/README.md"
+        index.write_text(index.read_text() + "| [y](y.md) | draft | A (M) | — | y |\n")
+        run(self.primary, "add", "--", "specification/plans/README.md")
+        run(self.primary, "commit", "-m", "docs: add plan y")
+        run(self.session, "merge", "--ff-only", "main")
+        run(self.primary, "branch", "-f", "plan/x", "main")
+        plan = self.plan_commit("x T1: work", "implemented")
+        path = self.session / "specification/plans/README.md"
+        path.write_text(path.read_text().replace("| draft |", "| ready-for-review |"))
+        run(self.session, "add", "--", "specification/plans/README.md")
+        run(self.session, "commit", "-m", "x T1: touch y")
+        plan = run(self.session, "rev-parse", "HEAD")
+        run(self.primary, "update-ref", "refs/heads/plan/x", plan)
+        index.write_text(index.read_text() + "| [z](z.md) | draft | A (M) | — | z |\n")
+        run(self.primary, "add", "--", "specification/plans/README.md")
+        run(self.primary, "commit", "-m", "docs: add plan z")
+        main = run(self.primary, "rev-parse", "main")
+        result = self.refresh(plan, main)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("BLOCKED: Refresh cannot reconcile", result.stderr)
+        self.assertIn("plan index row for y.md", result.stderr)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+
+TASK_GATE = Path(git_land.__file__).resolve().parent / "task_gate.py"
+FIX_TEXT = (
+    "- [ ] **R{n}** `{path}` `{symbol}` — Resolve the conflict with main in {path}. "
+    "Test: the merge with main resolves {path} and `bun run verify` passes.\n"
+)
+
+
+class MainConflictTests(LaneRefreshFixture):
+    """Code conflicts with main: refresh blocks, then a reviewed R merge lands and verifies."""
+
+    def plan_text(self, template):
+        return template.replace("- Change A", "- Change A\n\n**Must not touch:** `locked.txt`")
+
+    def setUp(self):
+        super().setUp()
+        self.commit(self.primary, "src.txt", "a\nb\nc\n", "docs: src")
+        self.commit(self.primary, "other.txt", "1\n2\n3\n", "docs: other")
+        self.commit(self.primary, "locked.txt", "lock\n", "docs: locked")
+        run(self.session, "merge", "--ff-only", "main")
+        run(self.primary, "branch", "-f", "plan/x", "main")
+
+    def diverge_on_both(self):
+        """Plan branch and main edit the same lines of src.txt and other.txt."""
+        self.plan_commit("x T1: implement", "implemented")
+        self.commit(self.session, "src.txt", "a\nplan b\nc\n", "x T1: edit src")
+        self.commit(self.session, "other.txt", "1\nplan 2\n3\n", "x T1: edit other")
+        plan = run(self.session, "rev-parse", "HEAD")
+        run(self.primary, "update-ref", "refs/heads/plan/x", plan)
+        self.commit(self.primary, "src.txt", "a\nmain b\nc\n", "docs: main src")
+        main = self.commit(self.primary, "other.txt", "1\nmain 2\n3\n", "docs: main other")
+        return plan, main
+
+    def add_review_fixes(self, *entries):
+        """Land a `{slug} review:` commit that adds the given (path, symbol) R entries."""
+        git_land.sync(self.session, "plan/x")
+        path = self.session / "specification/plans/x.md"
+        body = "".join(
+            FIX_TEXT.format(n=n, path=file, symbol=symbol)
+            for n, (file, symbol) in enumerate(entries, 1)
+        )
+        text = path.read_text().replace(
+            "## Plan review history", f"## Review fixes\n\n{body}\n## Plan review history", 1
+        )
+        path.write_text(text)
+        run(self.session, "add", "--", "specification/plans/x.md")
+        run(self.session, "commit", "-m", "x review: request main conflict fixes")
+        git_land.land(self.session, "plan/x")
+
+    def start_merge(self, root=None):
+        root = root or self.session
+        subprocess.run(
+            ["git", "-C", str(root), "merge", "--no-ff", "--no-commit", "main"],
+            capture_output=True,
+            text=True,
+        )
+        return root
+
+    def gate(self, *args, root=None):
+        return subprocess.run(
+            [sys.executable, str(TASK_GATE), "specification/plans/x.md", *args],
+            cwd=root or self.session,
+            capture_output=True,
+            text=True,
+        )
+
+    def resolve(self, subject, extra=None, complete=("R1", "R2")):
+        root = self.start_merge()
+        (root / "src.txt").write_text("a\nresolved b\nc\n")
+        (root / "other.txt").write_text("1\nresolved 2\n3\n")
+        for name, text in (extra or {}).items():
+            (root / name).write_text(text)
+        run(root, "add", "-A")
+        for rid in complete:
+            done = self.gate(
+                "--complete", rid, "--agent", "Agent", "--model", "Model", "--evidence", "merge"
+            )
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        run(root, "add", "--", "specification/plans")
+        run(root, "commit", "-m", subject)
+        return run(root, "rev-parse", "HEAD")
+
+    def candidate_for(self, head):
+        return self.candidate(
+            "specification/plans/x.md", run(self.primary, "rev-parse", "main"), head
+        )
+
+    def test_refresh_blocks_on_code_conflicts_and_lists_every_path(self):
+        plan, main = self.diverge_on_both()
+        result = self.refresh(plan, main)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("BLOCKED: Refresh merge conflicts in other.txt, src.txt", result.stderr)
+        self.assertTrue(
+            result.stderr.splitlines()[-1].startswith("REMEDY: decision: record one main-conflict")
+        )
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+    def test_mixed_conflict_lists_the_index_with_the_code_paths(self):
+        plan, main = self.diverge_on_both()
+        index = self.primary / "specification/plans/README.md"
+        index.write_text(index.read_text() + "| [y](y.md) | draft | A (M) | — | y |\n")
+        run(self.primary, "add", "--", "specification/plans/README.md")
+        run(self.primary, "commit", "-m", "docs: add plan y")
+        main = run(self.primary, "rev-parse", "main")
+        result = self.refresh(plan, main)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("specification/plans/README.md", result.stderr)
+        self.assertIn("src.txt", result.stderr)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+    def test_reviewed_r_merge_lands_with_both_parents_and_verifies(self):
+        self.diverge_on_both()
+        self.add_review_fixes(("src.txt", "main-conflict"), ("other.txt", "main-conflict"))
+        self.start_merge()
+        (self.session / "src.txt").write_text("a\nresolved b\nc\n")
+        (self.session / "other.txt").write_text("1\nresolved 2\n3\n")
+        run(self.session, "add", "-A")
+        checked = self.gate("--check-scope", "--task", "R1")
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertIn("SCOPE OK: R1", checked.stdout)
+        self.assertNotIn("WARNING", checked.stdout)
+        for rid in ("R1", "R2"):
+            done = self.gate(
+                "--complete", rid, "--agent", "Agent", "--model", "Model", "--evidence", "merge"
+            )
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        run(self.session, "add", "--", "specification/plans")
+        run(self.session, "commit", "-m", "x R1: resolve conflicts with main")
+        head = run(self.session, "rev-parse", "HEAD")
+        landed = git_land.land(self.session, "plan/x")
+        self.assertIn("landed", landed)
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), head)
+        parents = run(self.primary, "rev-list", "--parents", "-n", "1", head).split()[1:]
+        self.assertEqual(len(parents), 2)
+        self.assertEqual(parents[1], run(self.primary, "rev-parse", "main"))
+        check = self.candidate_for(head)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("resolves conflicts under R1", check.stdout)
+
+    def test_the_merge_with_a_task_subject_or_ordinary_entry_fails_the_verifier(self):
+        for subject, entries in (
+            (
+                "x T1: resolve conflicts with main",
+                [("src.txt", "main-conflict"), ("other.txt", "main-conflict")],
+            ),
+            (
+                "x R3: resolve conflicts with main",
+                [
+                    ("src.txt", "main-conflict"),
+                    ("other.txt", "main-conflict"),
+                    ("src.txt", "ordinary"),
+                ],
+            ),
+        ):
+            with self.subTest(subject=subject):
+                self.tearDown()
+                self.setUp()
+                self.diverge_on_both()
+                self.add_review_fixes(*entries)
+                head = self.resolve(subject, complete=("R1", "R2"))
+                check = self.candidate_for(head)
+                self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+                self.assertRegex(check.stdout, r"(?m)^FAIL update-merge:")
+
+    def test_resolution_touching_a_denied_path_fails_the_task_gate_scope(self):
+        self.diverge_on_both()
+        self.add_review_fixes(("src.txt", "main-conflict"), ("other.txt", "main-conflict"))
+        self.start_merge()
+        (self.session / "src.txt").write_text("a\nresolved b\nc\n")
+        (self.session / "other.txt").write_text("1\nresolved 2\n3\n")
+        (self.session / "locked.txt").write_text("changed\n")
+        run(self.session, "add", "-A")
+        checked = self.gate("--check-scope", "--task", "R1")
+        self.assertNotEqual(checked.returncode, 0)
+        self.assertIn("locked.txt: matches Must not touch", checked.stderr + checked.stdout)
+
+    def test_denied_path_in_the_merge_fails_the_verifier_scope(self):
+        self.diverge_on_both()
+        self.add_review_fixes(("src.txt", "main-conflict"), ("other.txt", "main-conflict"))
+        self.start_merge()
+        (self.session / "src.txt").write_text("a\nresolved b\nc\n")
+        (self.session / "other.txt").write_text("1\nresolved 2\n3\n")
+        (self.session / "locked.txt").write_text("changed\n")
+        run(self.session, "add", "-A")
+        run(self.session, "commit", "-m", "x R1: resolve conflicts with main")
+        check = self.candidate_for(run(self.session, "rev-parse", "HEAD"))
+        self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+        self.assertRegex(check.stdout, r"(?m)^FAIL scope: .*locked.txt")
+
+    def test_merge_mode_ignores_what_only_main_brought(self):
+        self.diverge_on_both()
+        self.commit(
+            self.primary, "main-only.ts", "export const x: any = 1;\n", "docs: ts from main"
+        )
+        self.add_review_fixes(("src.txt", "main-conflict"), ("other.txt", "main-conflict"))
+        self.start_merge()
+        (self.session / "src.txt").write_text("a\nresolved b\nc\n")
+        (self.session / "other.txt").write_text("1\nresolved 2\n3\n")
+        run(self.session, "add", "-A")
+        checked = self.gate("--check-scope", "--task", "R2")
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertIn("SCOPE OK: R2 (2 changed path(s), 0 warning(s))", checked.stdout)
+        self.assertNotIn("main-only.ts", checked.stdout + checked.stderr)
+
+    def merged_session(self, subject, entries):
+        """A session on plan/x that merged main under SUBJECT; return (session, plan tip)."""
+        self.diverge_on_both()
+        self.add_review_fixes(*entries)
+        plan = run(self.primary, "rev-parse", "plan/x")
+        root = Path(self.temp.name).resolve() / "merger"
+        run(self.primary, "worktree", "add", "-b", "claude/merger", str(root), "plan/x")
+        self.start_merge(root)
+        for name in ("src.txt", "other.txt"):
+            (root / name).write_text("resolved\n")
+        run(root, "add", "-A")
+        run(root, "commit", "-m", subject)
+        return root, plan
+
+    def test_sync_keeps_only_a_qualifying_r_merge(self):
+        entries = [("src.txt", "main-conflict"), ("other.txt", "main-conflict")]
+        root, plan = self.merged_session("x R1: resolve conflicts with main", entries)
+        self.assertIn("R merge with main kept", git_land.sync(root, "plan/x"))
+        for subject in ("x T1: resolve conflicts with main", "x R9: resolve conflicts with main"):
+            with self.subTest(subject=subject):
+                self.tearDown()
+                self.setUp()
+                root, plan = self.merged_session(subject, entries)
+                with self.assertRaises(git_land.Blocked):
+                    git_land.land(root, "plan/x")
+                self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+    def test_an_unrelated_second_parent_is_not_kept(self):
+        entries = [("src.txt", "main-conflict"), ("other.txt", "main-conflict")]
+        self.diverge_on_both()
+        self.add_review_fixes(*entries)
+        plan = run(self.primary, "rev-parse", "plan/x")
+        run(self.primary, "branch", "unrelated", "main~3")
+        self.commit_on("unrelated", "u.txt", "u\n")
+        root = Path(self.temp.name).resolve() / "merger"
+        run(self.primary, "worktree", "add", "-b", "claude/merger", str(root), "plan/x")
+        run(root, "merge", "--no-ff", "-m", "x R1: resolve conflicts with main", "unrelated")
+        self.start_merge(root)
+        for name in ("src.txt", "other.txt"):
+            (root / name).write_text("resolved\n")
+        run(root, "add", "-A")
+        run(root, "commit", "-m", "x R2: resolve conflicts with main")
+        with self.assertRaises(git_land.Blocked):
+            git_land.land(root, "plan/x")
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
+
+    def commit_on(self, branch, name, text):
+        holder = Path(self.temp.name).resolve() / f"on-{branch}"
+        run(self.primary, "worktree", "add", str(holder), branch)
+        self.commit(holder, name, text, f"docs: {name}")
+        run(self.primary, "worktree", "remove", "--force", str(holder))
+
+    def test_main_gaining_a_commit_leaves_a_fresh_session_out(self):
+        git_land.sync(self.session, "plan/x")
+        self.commit(self.session, "src.txt", "task\n", "x T1: task")
+        git_land.land(self.session, "plan/x")
+        self.commit(self.primary, "specification/fix.md", "fix\n", "docs: fix on main only")
+        fresh = Path(self.temp.name).resolve() / "fresh"
+        run(self.primary, "worktree", "add", "-b", "claude/fresh", str(fresh), "main")
+        report = git_land.sync(fresh, "plan/x")
+        self.assertNotIn("already contains", report)
+        self.assertEqual(run(fresh, "rev-parse", "HEAD"), run(self.primary, "rev-parse", "plan/x"))
+
+    def test_main_commits_on_the_chain_stop_the_fast_path(self):
+        entries = [("src.txt", "main-conflict"), ("other.txt", "main-conflict")]
+        self.add_review_fixes(*entries)
+        run(self.primary, "merge", "--ff-only", "plan/x")  # main now contains the plan tip
+        self.commit(self.primary, "specification/m2.md", "m2\n", "docs: m2")
+        root = Path(self.temp.name).resolve() / "merger"
+        run(self.primary, "worktree", "add", "-b", "claude/merger", str(root), "main")
+        self.commit(self.primary, "specification/m3.md", "m3\n", "docs: m3")
+        run(root, "merge", "--no-ff", "-m", "x R1: resolve conflicts with main", "main")
+        self.assertTrue(git_land.pr_lane(root))
+        self.assertFalse(git_land.r_merge_kept(root, "plan/x"))
+        self.assertNotIn("already contains", git_land.sync(root, "plan/x"))
+
+    def test_private_lane_never_keeps_the_merge(self):
+        entries = [("src.txt", "main-conflict"), ("other.txt", "main-conflict")]
+        self.diverge_on_both()
+        self.add_review_fixes(*entries)
+        plan = run(self.primary, "rev-parse", "plan/x")
+        run(self.primary, "rm", "-q", "--", ".github/pr-evidence.json")
+        run(self.primary, "commit", "-m", "docs: leave the pull-request lane")
+        root = Path(self.temp.name).resolve() / "merger"
+        run(self.primary, "worktree", "add", "-b", "claude/merger", str(root), "plan/x")
+        self.start_merge(root)
+        for name in ("src.txt", "other.txt"):
+            (root / name).write_text("resolved\n")
+        run(root, "add", "-A")
+        run(root, "commit", "-m", "x R1: resolve conflicts with main")
+        self.assertFalse(git_land.pr_lane(root))
+        with self.assertRaises(git_land.Blocked):
+            git_land.land(root, "plan/x")
+        self.assertEqual(run(self.primary, "rev-parse", "plan/x"), plan)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** ready | **Updated:** 2026-12-22T16:05:42Z
+**Status:** archived | **Updated:** 2026-12-23T09:15:34Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
-**Implementation verified by:** — | **Implementation verified:** —
+**Implementation verified by:** Claude Code (claude-opus-5-5) | **Implementation verified:** 2026-12-23T09:15:34Z
 
 **History:** [history/pull-request-only-main.md](history/pull-request-only-main.md)
 
@@ -32,7 +32,7 @@
 
 - The backlog entry `codeowners-dir-star-nested-match`.
 - Agents pushing branches, opening pull requests or merging. The never-push rule stays (maintainer decision of 2026-12-22).
-- Consumer templates (`templates/samata-ml-AGENTS.md`, `templates/web-ml-AGENTS.md`, the onboarding files and settings templates) and the `templates/agent-permissions.md` runbook. Their repositories stay in the private lane until [v1-sibling-cuts.md](v1-sibling-cuts.md) adopts pull requests for them.
+- Consumer templates (`templates/samata-ml-AGENTS.md`, `templates/web-ml-AGENTS.md`, the onboarding files and settings templates) and the `templates/agent-permissions.md` runbook. Their repositories stay in the private lane until [v1-sibling-cuts.md](../v1-sibling-cuts.md) adopts pull requests for them.
 - Deriving `agent-workflow-integrations.log` records from GitHub merge commits, and post-merge closure.
 - The PR-Evidence grammar and every `verify_merge.py` rule other than the two update-merge extensions. Anything outside this repository's tooling and docs.
 
@@ -59,7 +59,7 @@
 
 ## Codebase context
 
-- **Relevant specifications:** `docs/WORKFLOW.md` L289 still says "The private `git:land` lane is unchanged". It has no lane rule and no `Check:` URL rule. `docs/repository-settings-baseline.md` L51 and L53 cover ruleset mode and required checks but say nothing about which run the PR page shows. `specification/HUMAN.md` L34 records Part C: organisation ruleset `static-checks` (id 30159671), retargeted to `samata-ml/workflow` only and pinned to `14e1195`. The archived plan [github-pull-requests-and-ci.md](archive/github-pull-requests-and-ci.md) required preserving `git:land` for private work, and this plan keeps that.
+- **Relevant specifications:** `docs/WORKFLOW.md` L289 still says "The private `git:land` lane is unchanged". It has no lane rule and no `Check:` URL rule. `docs/repository-settings-baseline.md` L51 and L53 cover ruleset mode and required checks but say nothing about which run the PR page shows. `specification/HUMAN.md` L34 records Part C: organisation ruleset `static-checks` (id 30159671), retargeted to `samata-ml/workflow` only and pinned to `14e1195`. The archived plan [github-pull-requests-and-ci.md](github-pull-requests-and-ci.md) required preserving `git:land` for private work, and this plan keeps that.
 - **Relevant implementation:**
   - `git_land.py` L111 names `INTEGRATIONS` in the common Git directory. `record_integrations` (L1430–L1464) is called only from `land` (L1422–L1423) when `target == "main" and approved`. `read_integrations` (L1698–L1720) is read by `plan_integrated` (L1743–L1769) and by `close_plan.py` L24/L127. `plan_integrated` requires `plan_archived`, then returns true when the plan tip is missing or an ancestor of the revision, when a record matches, or when `git cherry` shows no `+` lines. `tidy` (L1951–L2145) deletes archived plan branches through it (L2100). `_assess` (L1881–L1948) uses it for the one-hour finished rule. `_cleanup` (L1482–L1596) runs only on an approved land.
   - `close_plan.py`: `integrated_snapshot` needs a log record (L124–L129, `ValueError("No matching recorded plan integration")`). Without `--integrated`, `closure_errors` uses `on_plan_branch` (L90–L104, ancestry only, no log). L972 prints "ask the maintainer to approve integration".
@@ -173,12 +173,12 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
 
 ## Specification changes
 
-- [ ] `docs/WORKFLOW.md` § What agents do with Git, and what you do states both lanes, how a repository declares the pull-request lane, the maintainer's push/PR/merge jobs and the post-merge `git -C <primary checkout> pull --ff-only origin main` (needed because `git:sync main` rebases onto local `main`), and that ancestry through the merge commit proves integration with no log.
-- [ ] `docs/WORKFLOW.md` § Pull requests and merge evidence replaces "The private `git:land` lane is unchanged" with the lane rule. It states the `Check:` URL rule and that closure happens on `plan/<slug>` before the PR.
-- [ ] `docs/repository-settings-baseline.md` Part C records the run that GitHub reported for `static-checks` before and after retargeting (PR #4 and PR #5), with no duplicate runs, and points to the `Check:` URL rule.
-- [ ] `AGENTS.md` § Git workflow (Target branch, Land, Integration, Clean-up) is lane-aware.
-- [ ] `docs/WORKFLOW.md` § The plan lifecycle and § What agents do with Git state that in the pull-request lane `plan/<slug>` exists from authoring and every phase targets it. They also state that a plan reaches `main` in one pull request after closure.
-- [ ] `docs/WORKFLOW.md` § Corrections, archives and in-flight branches states the pull-request-lane use of `--refresh-from-main`: why (strict `pr-checks`), who runs it (the maintainer), when, the four-step handoff, that `github:verify candidate` accepts the merge as an update merge, and that re-review follows. It also states the index auto-reconciliation and the R{n} code-conflict route, and that `implement` never merges `main` for a T task. The existing refresh text for older workflow plans stays.
+- [x] `docs/WORKFLOW.md` § What agents do with Git, and what you do states both lanes, how a repository declares the pull-request lane, the maintainer's push/PR/merge jobs and the post-merge `git -C <primary checkout> pull --ff-only origin main` (needed because `git:sync main` rebases onto local `main`), and that ancestry through the merge commit proves integration with no log.
+- [x] `docs/WORKFLOW.md` § Pull requests and merge evidence replaces "The private `git:land` lane is unchanged" with the lane rule. It states the `Check:` URL rule and that closure happens on `plan/<slug>` before the PR.
+- [x] `docs/repository-settings-baseline.md` Part C records the run that GitHub reported for `static-checks` before and after retargeting (PR #4 and PR #5), with no duplicate runs, and points to the `Check:` URL rule.
+- [x] `AGENTS.md` § Git workflow (Target branch, Land, Integration, Clean-up) is lane-aware.
+- [x] `docs/WORKFLOW.md` § The plan lifecycle and § What agents do with Git state that in the pull-request lane `plan/<slug>` exists from authoring and every phase targets it. They also state that a plan reaches `main` in one pull request after closure.
+- [x] `docs/WORKFLOW.md` § Corrections, archives and in-flight branches states the pull-request-lane use of `--refresh-from-main`: why (strict `pr-checks`), who runs it (the maintainer), when, the four-step handoff, that `github:verify candidate` accepts the merge as an update merge, and that re-review follows. It also states the index auto-reconciliation and the R{n} code-conflict route, and that `implement` never merges `main` for a T task. The existing refresh text for older workflow plans stays.
 
 ## Implementation tasks
 
@@ -198,18 +198,18 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
   - Change nothing else: `record_integrations`, `read_integrations`, `plan_integrated`, `tidy`, `_assess` and `_cleanup` keep their code.
   - Add fixtures that commit `.github/pr-evidence.json` (content `{"version": 1, "required_checks": [], "optional_checks": []}`) on `main`. Reuse `Fixture` and `PlanFixture`.
 - **Acceptance criteria:**
-  - [ ] Pull-request lane: a session with a specification-only commit and one with a non-specification commit both get `BLOCKED:` and a `REMEDY: operator:` line, with and without `--maintainer-approved`. The line names the branch and head SHA and ends with `git -C <the fixture's primary checkout, shell-quoted> pull --ff-only origin main`. The `main` ref, the target worktree and the integration log are unchanged.
-  - [ ] Pull-request lane: `--ff-only --from-plan` publication is refused the same way, naming the `--from-plan` branch and `--expect-plan`, and no ref moves.
-  - [ ] Pull-request lane, detached worktree: `git:land main` creates the `session/<name>` branch, then refuses with that branch named in the remedy, and `main` does not move.
-  - [ ] Pull-request lane: `git:sync plan/<slug> --create` creates `plan/<slug>` at `main` when the plan file is absent from `main`. It is refused when `specification/plans/archive/<slug>.md` is on `main`. In the private lane, a missing plan file is still refused (existing test unchanged).
-  - [ ] `<qprimary>` expands to the shell-quoted primary checkout. A primary path containing a space round-trips through `shlex.split`. When the lookup fails, it expands to `<primary checkout>`. Remedies that use the existing placeholders print exactly as before.
-  - [ ] Pull-request lane: `git:land plan/<slug>` and `git:sync main` still succeed exactly as in the private lane.
-  - [ ] `git:sync main` prints the stale-`main` `NOTE:` only when `refs/remotes/origin/main` exists and is not an ancestor of local `main`. It prints nothing extra when the ref is absent or equal.
-  - [ ] Tidy test: an archived plan branch whose tip is the second parent of a two-parent merge commit on `main`, with no integration log, is listed for deletion and deleted by `--apply`. A plan branch with one extra commit after that merge is kept. Reuse an existing test if one already asserts this ancestor case for a merge commit; otherwise add one.
-  - [ ] `pr_lane` returns false with no `main` branch, and false when the file is only on a session branch or only in the working tree.
-  - [ ] Every existing `test_git_land.py` test passes unchanged.
+  - [x] Pull-request lane: a session with a specification-only commit and one with a non-specification commit both get `BLOCKED:` and a `REMEDY: operator:` line, with and without `--maintainer-approved`. The line names the branch and head SHA and ends with `git -C <the fixture's primary checkout, shell-quoted> pull --ff-only origin main`. The `main` ref, the target worktree and the integration log are unchanged.
+  - [x] Pull-request lane: `--ff-only --from-plan` publication is refused the same way, naming the `--from-plan` branch and `--expect-plan`, and no ref moves.
+  - [x] Pull-request lane, detached worktree: `git:land main` creates the `session/<name>` branch, then refuses with that branch named in the remedy, and `main` does not move.
+  - [x] Pull-request lane: `git:sync plan/<slug> --create` creates `plan/<slug>` at `main` when the plan file is absent from `main`. It is refused when `specification/plans/archive/<slug>.md` is on `main`. In the private lane, a missing plan file is still refused (existing test unchanged).
+  - [x] `<qprimary>` expands to the shell-quoted primary checkout. A primary path containing a space round-trips through `shlex.split`. When the lookup fails, it expands to `<primary checkout>`. Remedies that use the existing placeholders print exactly as before.
+  - [x] Pull-request lane: `git:land plan/<slug>` and `git:sync main` still succeed exactly as in the private lane.
+  - [x] `git:sync main` prints the stale-`main` `NOTE:` only when `refs/remotes/origin/main` exists and is not an ancestor of local `main`. It prints nothing extra when the ref is absent or equal.
+  - [x] Tidy test: an archived plan branch whose tip is the second parent of a two-parent merge commit on `main`, with no integration log, is listed for deletion and deleted by `--apply`. A plan branch with one extra commit after that merge is kept. Reuse an existing test if one already asserts this ancestor case for a merge commit; otherwise add one.
+  - [x] `pr_lane` returns false with no `main` branch, and false when the file is only on a session branch or only in the working tree.
+  - [x] Every existing `test_git_land.py` test passes unchanged.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T17:22:54Z)
 
 ### T2 — Pull-request lane in close_plan
 
@@ -222,11 +222,11 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
   - In `closure_errors` (or before `integrated_snapshot`), refuse `integrated` in the pull-request lane with the decided `ValueError`.
   - Choose the closing line printed after `close` by lane.
 - **Acceptance criteria:**
-  - [ ] Pull-request lane: `check` and `close` with `--integrated` exit 1 with the decided message, and nothing changes on disk.
-  - [ ] Pull-request lane: closure on a session branch synced to `plan/<slug>` succeeds without `--integrated` and prints the pull-request closing line.
-  - [ ] Private lane: `test_close_verified_post_integration_plan` and `test_integrated_close_refuses_missing_record_or_new_unlanded_work` pass unchanged, and the closing line is unchanged.
+  - [x] Pull-request lane: `check` and `close` with `--integrated` exit 1 with the decided message, and nothing changes on disk.
+  - [x] Pull-request lane: closure on a session branch synced to `plan/<slug>` succeeds without `--integrated` and prints the pull-request closing line.
+  - [x] Private lane: `test_close_verified_post_integration_plan` and `test_integrated_close_refuses_missing_record_or_new_unlanded_work` pass unchanged, and the closing line is unchanged.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T18:32:56Z)
 
 ### T3 — Closure-shaped archive-link regression tests
 
@@ -247,10 +247,10 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - Assert that `scan_root(<fixture root>)` returns no `archive-link` or `broken-link` finding.
     - Assert that the relinked lines point under `specification/plans/archive/`.
 - **Acceptance criteria:**
-  - [ ] The four unit cases pass against the current `scan_root.py`.
-  - [ ] The end-to-end case passes against the current code, and fails if `in_lifecycle_archive` is made to return false. Check this locally and record it in the completion evidence; do not commit the mutation.
+  - [x] The four unit cases pass against the current `scan_root.py`.
+  - [x] The end-to-end case passes against the current code, and fails if `in_lifecycle_archive` is made to return false. Check this locally and record it in the completion evidence; do not commit the mutation.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T19:34:40Z)
 
 ### T4 — Lane-aware instructions
 
@@ -286,13 +286,13 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - Apply the Specification changes items for the lane rule, the plan branch from authoring, closure timing and refresh.
     - Add the maintainer jobs: push, open the PR, merge with evidence, then `git -C <primary checkout> pull --ff-only origin main`, with the reason that `git:sync main` rebases onto local `main`.
 - **Acceptance criteria:**
-  - [ ] Every file above names the lane test or links to the WORKFLOW section that does. None tells an agent in the pull-request lane to run `git:land main`, to ask for `--maintainer-approved` for a land on `main`, or to target `main` for plan work.
-  - [ ] A plan's `NEXT:` lines in the pull-request lane name phases that sync to `plan/<slug>`.
-  - [ ] Private-lane instructions keep their meaning.
-  - [ ] `test_workflow_pointers.py` passes with the budgets unchanged, and `AGENTS.md` is at most 13000 bytes.
-  - [ ] `bun run verify` passes, including `test_each_allowlist_entry_is_needed` on the real root.
+  - [x] Every file above names the lane test or links to the WORKFLOW section that does. None tells an agent in the pull-request lane to run `git:land main`, to ask for `--maintainer-approved` for a land on `main`, or to target `main` for plan work.
+  - [x] A plan's `NEXT:` lines in the pull-request lane name phases that sync to `plan/<slug>`.
+  - [x] Private-lane instructions keep their meaning.
+  - [x] `test_workflow_pointers.py` passes with the budgets unchanged, and `AGENTS.md` is at most 13000 bytes.
+  - [x] `bun run verify` passes, including `test_each_allowlist_entry_is_needed` on the real root.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T21:08:19Z)
 
 ### T5 — Part C run record and Check URL rule
 
@@ -308,11 +308,11 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - `static-checks-*` `Check:` rows cite the job URL of the run GitHub reports on the PR head, which in ruleset mode is the required copy.
   - **`docs/WORKFLOW.md` § Pull requests and merge evidence:** add the `Check:` URL rule under "Author the evidence", linking to that bullet.
 - **Acceptance criteria:**
-  - [ ] Both documents state the URL form `https://github.com/<owner>/<repo>/actions/runs/<run id>/job/<job id>`, the run-on-`Head` requirement and the ruleset-mode source of `static-checks-*` rows.
-  - [ ] The PR #4 and PR #5 facts match the merge messages of `768d5b7` and `33417e7`.
-  - [ ] `bun run verify` passes, so the root scan accepts the new links and run IDs.
+  - [x] Both documents state the URL form `https://github.com/<owner>/<repo>/actions/runs/<run id>/job/<job id>`, the run-on-`Head` requirement and the ruleset-mode source of `static-checks-*` rows.
+  - [x] The PR #4 and PR #5 facts match the merge messages of `768d5b7` and `33417e7`.
+  - [x] `bun run verify` passes, so the root scan accepts the new links and run IDs.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T19:53:24Z)
 
 ### T6 — Index reconciliation in refresh and the verifier, with an end-to-end refresh test
 
@@ -329,14 +329,14 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - Run a refresh: (a) with `main` advanced by an unrelated commit; (b) with `main` adding another plan's index row next to this plan's row.
     - After each, run `templates/github/verify_merge.py candidate` by absolute path, with evidence whose `Base` is `main`, whose `Head` is the refreshed tip, whose `Plan:` line uses the fixture's verified hash and whose `Review:` is at `Head`.
 - **Acceptance criteria:**
-  - [ ] Case (a) prints `OK: refreshed`. The new tip's first parent is the old tip and its second is `main`. `candidate` exits 0.
-  - [ ] Case (b) refreshes without a conflict. The new index has main's rows plus this plan's row unchanged, and `candidate` exits 0.
-  - [ ] Case (b) also passes when the fixture plan is already closed: archived path, archived index row, `Plan:` set to the archive path.
-  - [ ] `reconcile` raises when the plan side changed another plan's row. Refresh then reports `BLOCKED` and `plan/<slug>` does not move.
-  - [ ] `verify_merge` fails `update-merge` for an index-conflicted merge whose README differs from the reconciliation by one byte, or that changes any other path.
-  - [ ] Existing update-merge tests (`test_verify_merge.py` L521–L572) pass unchanged.
+  - [x] Case (a) prints `OK: refreshed`. The new tip's first parent is the old tip and its second is `main`. `candidate` exits 0.
+  - [x] Case (b) refreshes without a conflict. The new index has main's rows plus this plan's row unchanged, and `candidate` exits 0.
+  - [x] Case (b) also passes when the fixture plan is already closed: archived path, archived index row, `Plan:` set to the archive path.
+  - [x] `reconcile` raises when the plan side changed another plan's row. Refresh then reports `BLOCKED` and `plan/<slug>` does not move.
+  - [x] `verify_merge` fails `update-merge` for an index-conflicted merge whose README differs from the reconciliation by one byte, or that changes any other path.
+  - [x] Existing update-merge tests (`test_verify_merge.py` L521–L572) pass unchanged.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T20:29:28Z)
 
 ### T7 — Code-conflict resolution through a reviewed R merge
 
@@ -373,19 +373,19 @@ When they all hold, `sync` does not rebase. It prints `OK: <branch> already cont
     - `test_sync_onto_unstarted_plan_leaves_out_main_commits_it_contains` and the other existing `test_sync_*` tests pass unchanged.
     - **Mixed conflict:** `main` and the plan branch also edit adjacent rows of `specification/plans/README.md`. Refresh is `BLOCKED` and lists `specification/plans/README.md` with the code paths.
 - **Acceptance criteria:**
-  - [ ] All the cases above pass, and existing `test_task_gate.py` and `test_verify_merge.py` tests pass unchanged.
-  - [ ] `implement` never merges `main` for a T task. T4's text says so, and that a task blocked on `main` escalates. T4 also says `implement` recognises a conflict fix by the `main-conflict` symbol and does the whole group in one merge.
+  - [x] All the cases above pass, and existing `test_task_gate.py` and `test_verify_merge.py` tests pass unchanged.
+  - [x] `implement` never merges `main` for a T task. T4's text says so, and that a task blocked on `main` escalates. T4 also says `implement` recognises a conflict fix by the `main-conflict` symbol and does the whole group in one merge.
 - **Verification:** `bun run verify`, `bun run plans:check`
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-22T20:49:41Z)
 
 ## Verification and definition of done
 
-- [ ] All task acceptance criteria met.
-- [ ] Relevant verification commands from `AGENTS.md` pass with no new failures.
-- [ ] Type-check, lint, and build checks pass; the staged-file hook and landing gate enforce formatting.
-- [ ] Accessibility (WCAG 2.2 AA), privacy/security, and contract-compatibility checks completed where applicable.
-- [ ] Every item under _Specification changes_ is ticked, and specifications match the implemented code.
-- [ ] No unintended changes outside the tasks' likely files.
+- [x] All task acceptance criteria met.
+- [x] Relevant verification commands from `AGENTS.md` pass with no new failures.
+- [x] Type-check, lint, and build checks pass; the staged-file hook and landing gate enforce formatting.
+- [x] Accessibility (WCAG 2.2 AA), privacy/security, and contract-compatibility checks completed where applicable.
+- [x] Every item under _Specification changes_ is ticked, and specifications match the implemented code.
+- [x] No unintended changes outside the tasks' likely files.
 
 ## Risks and open questions
 
@@ -403,4 +403,4 @@ None.
 
 ## Review fixes
 
-None.
+- [x] **R1** `global-skills/implement/scripts/git_land.py` `refresh_from_main` — In the private lane (no `.github/pr-evidence.json` on local `main`), refresh now runs `merge-tree --name-only`, reconciles an index-only conflict, and reports any other conflict as `Refresh merge conflicts in <paths>` with `REMEDY: decision: record one main-conflict review fix per path in verify-implementation`; T7 also changed the existing private-lane assertion in `PinnedTests.test_refresh_rejects_conflicting_trees` from `"not clean"`. This breaks the Constraints invariant (the private lane stays byte-for-byte compatible and every existing `test_git_land.py` test passes unchanged), and the remedy sends a private-lane maintainer to a `main-conflict` R merge that the pull-request-lane-only `sync` fast path never lands. Apply the `--name-only` merge, index reconciliation and the new message and remedy only when `pr_lane(root)` is true; in the private lane run the pre-plan `merge-tree --write-tree` call and raise `Refresh merge is not clean: …` exactly as at 829436d. Test: `test_refresh_rejects_conflicting_trees` is restored to its 829436d text (`self.assertIn("not clean", result.stderr)`) and passes; a new private-lane case where only `specification/plans/README.md` conflicts still exits 1 with `Refresh merge is not clean` and no `REMEDY:` line, and `plan/x` does not move; `RefreshReconcileTests` and `MainConflictTests` pass unchanged; `bun run verify` passes.

@@ -151,6 +151,23 @@ class ScanRootTests(unittest.TestCase):
         self.write("docs/a.md", "[Gone](../specification/plans/archive/gone.md)\n")
         self.only("broken-link", "docs/a.md", 1)
 
+    def test_request_archive_and_root_absolute_links_are_not_archive_links(self):
+        self.write("specification/requests/archive/done.md", "done\n")
+        self.write("specification/plans/archive/x.md", "x\n")
+        self.write("docs/a.md", "[Request](../specification/requests/archive/done.md)\n")
+        self.write("docs/b.md", "[Plan](/specification/plans/archive/x.md)\n")
+        self.assertEqual(self.scan(), [])
+
+    def test_other_archive_folders_and_escaping_links_stay_archive_links(self):
+        self.write("docs/archive/old.md", "old\n")
+        self.write("docs/a.md", "[Old](archive/old.md)\n")
+        self.only("archive-link", "docs/a.md", 1)
+        self.write("docs/a.md", "[Out](../../../../specification/plans/archive/x.md)\n")
+        findings = self.scan()
+        self.assertIn(
+            ("archive-link", "docs/a.md", 1), [(f.scan, f.path, f.line) for f in findings]
+        )
+
     def test_allowlist_exempts_only_exact_citation_and_archive_entries(self):
         citation = "workflow@" + "0123456789abcdef" * 2 + "01234567"
         self.write("docs/a.md", f"x\n{citation}\n")

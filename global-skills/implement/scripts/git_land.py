@@ -68,8 +68,8 @@ import time
 class Blocked(Exception):
     """A refusal, printed as BLOCKED:, optionally with a (actor, text) remedy printed as REMEDY:.
 
-    Remedy text may hold the literal placeholders <cmd>, <root>, <wcmd>, <qroot> and <primary>,
-    which main() fills in.
+    Remedy text may hold the literal placeholders <cmd>, <root>, <wcmd>, <qroot>, <primary> and
+    <qprimary> (the shell-quoted primary checkout), which main() fills in.
     """
 
     def __init__(self, message: str = "", *, remedy: tuple[str, str] | None = None):
@@ -550,8 +550,68 @@ def require_clean(root: Path, *, own: bool = False) -> None:
         )
 
 
+PR_EVIDENCE = ".github/pr-evidence.json"
+_PR_MESSAGE = (
+    "main changes only through pull requests in this repository (.github/pr-evidence.json on main)"
+)
+_PR_REMEDY = (
+    "operator",
+    "push <branch> at <head sha> and open a pull request against main; merge it with PR-Evidence "
+    "(docs/WORKFLOW.md § Pull requests and merge evidence); after it merges, update local main, "
+    "because git:sync main rebases onto it, with "
+    "`git -C <qprimary> pull --ff-only origin main`",
+)
+
+
+def pr_lane(root: Path) -> bool:
+    """True when the tree of the local main branch holds .github/pr-evidence.json.
+
+    Reads only local Git objects. A missing main branch or file is the private lane; any other
+    Git failure raises Blocked.
+    """
+    if git(root, "rev-parse", "--verify", "--quiet", "refs/heads/main", check=False).returncode:
+        return False
+    if git(root, "cat-file", "-e", f"refs/heads/main:{PR_EVIDENCE}", check=False).returncode == 0:
+        return True
+    listing = git(root, "ls-tree", "--name-only", "refs/heads/main", "--", PR_EVIDENCE)
+    if listing.stdout.strip():
+        raise Blocked(f"Cannot read {PR_EVIDENCE} on main")
+    return False
+
+
+def pr_refusal(branch: str, head: str) -> Blocked:
+    """The refusal for any attempt to move main in the pull-request lane."""
+    text = _PR_REMEDY[1].replace("<branch>", branch).replace("<head sha>", head)
+    return Blocked(_PR_MESSAGE, remedy=(_PR_REMEDY[0], text))
+
+
+def primary_checkout(root: Path) -> str:
+    """The shell-quoted primary checkout, or the literal <primary checkout> when unknown."""
+    try:
+        return shlex.quote(_worktree_records(root)[0]["worktree"])
+    except (Blocked, IndexError, KeyError, OSError):
+        return "<primary checkout>"
+
+
+def stale_main_note(root: Path) -> str | None:
+    """A NOTE when origin/main exists locally and local main does not contain it."""
+    if git(
+        root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main", check=False
+    ).returncode:
+        return None
+    if ancestor(root, "refs/remotes/origin/main", "refs/heads/main"):
+        return None
+    return (
+        "NOTE: local main is behind origin/main; the maintainer updates it with "
+        f"git -C {primary_checkout(root)} pull --ff-only origin main"
+    )
+
+
 def create_plan_branch(root: Path, target: str, base: str = "main") -> str:
-    """Create plan/<slug> at BASE, but only for a plan that exists on BASE."""
+    """Create plan/<slug> at BASE, but only for a plan that exists on BASE.
+
+    In the pull-request lane the plan may be absent from BASE (it is authored on the branch).
+    """
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "verify-plan" / "scripts"))
     from plan_index import receipt_destination
 
@@ -560,7 +620,17 @@ def create_plan_branch(root: Path, target: str, base: str = "main") -> str:
         raise Blocked(f"--create only makes plan/<slug> branches, not {target}")
     require_branch(root, base)
     plan = f"specification/plans/{slug}.md"
-    if git(root, "cat-file", "-e", f"{base}:{plan}", check=False).returncode:
+    lane = base == "main" and pr_lane(root)
+    if (
+        lane
+        and not git(
+            root, "cat-file", "-e", f"{base}:specification/plans/archive/{slug}.md", check=False
+        ).returncode
+    ):
+        raise Blocked(
+            f"{base} holds specification/plans/archive/{slug}.md; {slug} is already archived"
+        )
+    if not lane and git(root, "cat-file", "-e", f"{base}:{plan}", check=False).returncode:
         raise Blocked(f"Branch {target} does not exist and {base} has no {plan} to create it for")
 
     def read_blob(path: Path) -> str | None:
@@ -753,6 +823,75 @@ def ancestor(root: Path, older: str, newer: str) -> bool:
     return git(root, "merge-base", "--is-ancestor", older, newer, check=False).returncode == 0
 
 
+INDEX_PATH = "specification/plans/README.md"
+
+
+def conflicted_paths(merged: subprocess.CompletedProcess) -> tuple[str, list[str]]:
+    """The tree OID and conflicted paths from `git merge-tree --write-tree --name-only`."""
+    lines = merged.stdout.split("\n")
+    paths = []
+    for line in lines[1:]:
+        if not line:
+            break
+        paths.append(line)
+    return lines[0], paths
+
+
+def reconciled_tree(
+    root: Path, merged: subprocess.CompletedProcess, plan_oid: str, main_oid: str, plan_path: Path
+) -> str:
+    """The merge tree for a conflict confined to the plan index, with that file reconciled.
+
+    Raises Blocked, listing every conflicted path, when any other path conflicts.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "verify-plan" / "scripts"))
+    import plan_index
+
+    tree, paths = conflicted_paths(merged)
+    if paths != [INDEX_PATH]:
+        raise Blocked(
+            f"Refresh merge conflicts in {', '.join(paths)}",
+            remedy=(
+                "decision",
+                "record one main-conflict review fix per path in verify-implementation",
+            ),
+        )
+    bases = git(root, "merge-base", "--all", plan_oid, main_oid).stdout.split()
+    if len(bases) != 1:
+        raise Blocked("Refresh needs a single merge base to reconcile the plan index")
+
+    def index_at(revision: str) -> str:
+        shown = git(root, "show", f"{revision}:{INDEX_PATH}", check=False)
+        if shown.returncode:
+            raise Blocked(f"Cannot read {INDEX_PATH} at {revision}")
+        return shown.stdout
+
+    try:
+        text = plan_index.reconcile(
+            index_at(main_oid), index_at(plan_oid), index_at(bases[0]), str(plan_path)
+        )
+    except ValueError as error:
+        raise Blocked(f"Refresh cannot reconcile {INDEX_PATH}: {error}") from error
+    with tempfile.TemporaryDirectory() as scratch:
+        source = Path(scratch) / "README.md"
+        source.write_text(text, encoding="utf-8")
+        blob = git_mutate(root, "hash-object", "-w", str(source)).stdout.strip()
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        for args in (
+            ("read-tree", tree),
+            ("update-index", "--cacheinfo", f"100644,{blob},{INDEX_PATH}"),
+        ):
+            result = git(root, *args, check=False, env={**_C_LOCALE, **env})
+            if result.returncode:
+                raise Blocked(f"git {' '.join(args)}: {result.stderr.strip()}")
+        written = git(root, "write-tree", check=False, env={**_C_LOCALE, **env})
+        if written.returncode:
+            if is_write_denial(written):
+                raise GitWriteDenied(failure_text(root, ("write-tree",), written))
+            raise Blocked(f"git write-tree: {written.stderr.strip()}")
+    return written.stdout.strip()
+
+
 @original_graph
 def refresh_from_main(root: Path, target: str, approved: bool, plan_oid: str, main_oid: str) -> str:
     if not approved:
@@ -800,16 +939,27 @@ def refresh_from_main(root: Path, target: str, approved: bool, plan_oid: str, ma
     elif ancestor(root, plan_oid, main_oid):
         candidate = main_oid
     else:
+        lane = pr_lane(root)
         merged = git(
-            root, "merge-tree", "--write-tree", plan_oid, main_oid, check=False, env=_C_LOCALE
+            root,
+            "merge-tree",
+            "--write-tree",
+            *(("--name-only",) if lane else ()),
+            plan_oid,
+            main_oid,
+            check=False,
+            env=_C_LOCALE,
         )
-        if merged.returncode:
+        if lane and merged.returncode == 1 and merged.stdout.strip():
+            tree = reconciled_tree(root, merged, plan_oid, main_oid, old_plan[0])
+        elif merged.returncode:
             if is_write_denial(merged):
                 raise GitWriteDenied(failure_text(root, ("merge-tree", "--write-tree"), merged))
             raise Blocked(
                 f"Refresh merge is not clean: {merged.stderr.strip() or merged.stdout.strip()}"
             )
-        tree = merged.stdout.splitlines()[0]
+        else:
+            tree = merged.stdout.splitlines()[0]
         candidate = git_mutate(
             root,
             "commit-tree",
@@ -878,6 +1028,8 @@ def publish_plan(
     main_oid: str,
     holder_mode: str,
 ) -> str:
+    if target == "main" and pr_lane(root):
+        raise pr_refusal(plan, plan_oid)
     if target != "main" or not approved:
         raise Blocked("Pinned publication requires main and maintainer approval")
     head = pinned_session(root)
@@ -1122,15 +1274,69 @@ def subject_evidence_tree(root: Path, revision: str, target: str) -> tuple[str, 
     return tuple(entry for entry in entries if entry.endswith(_SUBJECT_EVIDENCE_SUFFIXES))
 
 
+def r_merge_kept(root: Path, target: str) -> bool:
+    """True when HEAD keeps reviewed `main-conflict` R merges that the plan branch TARGET lacks.
+
+    A session that merged main to resolve conflicts carries main's commits, so a plain rebase
+    would replay them onto the plan branch. The merge is kept only in the pull-request lane and
+    only when every condition holds: the plan tip is an ancestor of HEAD; each two-parent commit
+    on the first-parent chain above it merges a commit reachable from main and is a
+    `{slug} R{n}:` commit for a main-conflict entry of the plan at HEAD; at least one such
+    commit exists; no single-parent commit on the chain is one of main's own; no commit has
+    more than two parents.
+    """
+    slug = plan_slug(target)
+    if slug is None or not pr_lane(root):
+        return False
+    tip = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{target}", check=False)
+    if tip.returncode or not ancestor(root, tip.stdout.strip(), "HEAD"):
+        return False
+    chain = [
+        line.split()
+        for line in git(
+            root, "rev-list", "--first-parent", "--parents", f"{tip.stdout.strip()}..HEAD"
+        ).stdout.splitlines()
+    ]
+    merges = [entry for entry in chain if len(entry) == 3]
+    if not merges or any(len(entry) > 3 for entry in chain):
+        return False
+    for commit, *parents in chain:
+        if len(parents) == 1 and ancestor(root, commit, "refs/heads/main"):
+            return False
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import task_gate
+
+    text = None
+    for path in (f"specification/plans/{slug}.md", f"specification/plans/archive/{slug}.md"):
+        shown = git(root, "show", f"HEAD:{path}", check=False)
+        if not shown.returncode:
+            text = shown.stdout
+            break
+    if text is None:
+        return False
+    entries = task_gate.main_conflict_entries(text)
+    for commit, _, second in merges:
+        subject = git(root, "log", "-1", "--format=%s", commit).stdout.strip()
+        found = re.match(rf"^{re.escape(slug)} (R[1-9]\d*): \S", subject)
+        if (
+            not found
+            or found.group(1) not in entries
+            or not ancestor(root, second, "refs/heads/main")
+        ):
+            return False
+    return True
+
+
 @original_graph
 def sync(root: Path, target: str, create: bool = False) -> str:
     messages = []
-    if (
+    creating = bool(
         create
         and git(
             root, "rev-parse", "--verify", "--quiet", f"refs/heads/{target}", check=False
         ).returncode
-    ):
+    )
+    if creating:
         messages.append(create_plan_branch(root, target))
     pin = require_branch(root, target)
     messages += [m for m in [ensure_branch(root)] if m]
@@ -1138,6 +1344,8 @@ def sync(root: Path, target: str, create: bool = False) -> str:
     foreign = main_only_commits(root, target) if branch is not None else []
     if branch is None:
         messages.append(f"OK: already on {target}")
+    elif foreign and r_merge_kept(root, target):
+        messages.append(f"OK: {branch} already contains {target} (R merge with main kept)")
     elif not foreign and ancestor(root, pin, "HEAD"):
         messages.append(f"OK: {branch} already contains {target}")
     else:
@@ -1179,6 +1387,8 @@ def sync(root: Path, target: str, create: bool = False) -> str:
             "the Claude and Codex worktree folders and temporary directories; create session "
             "worktrees with git worktree add -b session/<name> .worktrees/<name> main"
         )
+    if (target == "main" or creating) and pr_lane(root):
+        messages.extend(m for m in [stale_main_note(root)] if m)
     return "\n".join(messages)
 
 
@@ -1343,6 +1553,10 @@ def land(
         if holder is not None:
             reject_worktree_grafts(holder)
     created = ensure_branch(root)
+    if target == "main" and pr_lane(root):
+        raise pr_refusal(
+            current_branch(root) or "HEAD", git(root, "rev-parse", "HEAD").stdout.strip()
+        )
     plan = plan_slug(target)
     if session_branch(root, target) is None:
         return _join(
@@ -2321,7 +2535,8 @@ def _print_remedy(
     """Print the final `REMEDY: <actor>: <text>` line.
 
     Fills <cmd> and <root>, plus <wcmd> (the command re-targeted with `--worktree <root>`),
-    <qroot> (the shell-quoted root) and <primary> (the primary checkout).
+    <qroot> (the shell-quoted root), <primary> (the primary checkout) and <qprimary> (the same,
+    shell-quoted, or the literal `<primary checkout>` when the lookup fails).
     """
     if remedy is None or root is None:
         return
@@ -2331,11 +2546,14 @@ def _print_remedy(
     retargeted = "bun run git:" + shlex.join([*_worktree_command(given), "--worktree", str(root)])
     try:
         primary = _worktree_records(root)[0]["worktree"]
+        qprimary = shlex.quote(primary)
     except (Blocked, IndexError, KeyError, OSError):
         primary = "the primary checkout"
+        qprimary = "<primary checkout>"
     for placeholder, value in (
         ("<wcmd>", retargeted),
         ("<qroot>", shlex.quote(str(root))),
+        ("<qprimary>", qprimary),
         ("<primary>", primary),
         ("<cmd>", command),
         ("<root>", str(root)),

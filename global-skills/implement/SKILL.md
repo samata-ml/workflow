@@ -26,12 +26,12 @@ Execute the **approved plan** strictly without unrequested refactoring. Inspect 
 
 1. **Select plan.** Use the specified `specification/plans/<name>.md`. Exclude the index and `BACKLOG.md`. If omitted, proceed only when exactly one `ready` plan is unambiguous; otherwise ask.
 2. **Select task.** Run the loop below for each eligible item in order: open `Rn` items first, then the first unchecked `Tn` whose dependencies are met, until none remain. If the user names a single `Tn` or `Rn`, do only that one.
-3. **Preflight branch, provenance & task gate.** All work targets `plan/<slug>`, but never check it out in your session worktree (root `AGENTS.md` Git workflow). Run `bun run git:sync plan/<slug> --create` before the first task: it creates `plan/<slug>` from `main` if it is missing and gives a detached worktree its own session branch. Before **any code changes**, run from repository root:
+3. **Preflight branch, provenance & task gate.** All work targets `plan/<slug>`, but never check it out in your session worktree (root `AGENTS.md` Git workflow). Run `bun run git:sync plan/<slug> --create` before the first task: it creates `plan/<slug>` from `main` if missing (it already exists in the pull-request lane) and gives a detached worktree its own session branch. Before **any code changes**, run from repository root:
    ```sh
    bun run plans:review check specification/plans/<name>.md --require-ready
    ```
    - **Resolve environment blockers first.** After `git:sync` and `plans:review check --require-ready`, and before `plans:task`, resolve any open environment item in `## Escalations` as [escalation-format.md](references/escalation-format.md) specifies. Do this once per session, not before each loop item.
-   - **Select the item.** Use `bun run plans:task specification/plans/<name>.md`, adding `--task T1` (or the selected ID) to select explicitly. If either gate fails, **stop** and escalate or request re-verification, unless its output ends with `REMEDY: agent:`, which you follow once ([§ Wrapper remedies](references/reporting.md#wrapper-remedies)).
+   - **Select the item.** Use `bun run plans:task specification/plans/<name>.md`, adding `--task <ID>` to select explicitly. If either gate fails, **stop** and escalate or request re-verification, unless its output ends with `REMEDY: agent:`, which you follow once ([§ Wrapper remedies](references/reporting.md#wrapper-remedies)).
    - **Environment check.** After `plans:task` selects the item, if the target `AGENTS.md` Verification Commands has an `**Environment check:**` entry and resolution has not already rerun it successfully this session, run it once per session before any code change. Apply [denial recovery](references/denial-recovery.md) to a failure; escalate a confirmed gap against the selected item.
 4. **Orient narrowly.** Run `bun run plans:task specification/plans/<name>.md --brief <ID>`: it prints the selected item and orientation without history; [compact briefs](../../docs/WORKFLOW.md#compact-task-brief-requirements) retain applicable requirements. Inspect only the task's likely files and tests.
 5. **Implement minimally.** Change only the files required for the task (never edit `Must not touch` files). Apply existing patterns, TSDoc, and accessibility conventions.
@@ -40,7 +40,7 @@ Execute the **approved plan** strictly without unrequested refactoring. Inspect 
    ```sh
    bun run plans:task specification/plans/<name>.md --check-scope --task <ID>
    ```
-   Resolve any `BLOCKED:` scope or TypeScript hygiene findings (or escalate) before staging, and review any `WARNING:` paths outside `Likely files`. Check `git diff` for scope drift or unintended edits.
+   Resolve any `BLOCKED:` scope or TypeScript hygiene findings (or escalate) before staging, and review any `WARNING:` paths outside `Likely files`.
    In a repository that has adopted verification records, run `bun run plans:task <plan> --verify <ID>` after the last file edit. It runs the registered `bun run verify` once, prints `VERIFIED: <ID>` and the last 3 lines on success, or the last 120 lines and the full-log path (`.agent-workflow/verification/<key>/<run>/verify.log`) on failure. Add `--use-verification` to completion and keep manual acceptance observations and other checks in `--evidence`. Rerun verification if an input changes before completion.
    For opted-in checks, follow the [manual evidence obligations](../../docs/WORKFLOW.md#named-verification-and-manual-observations) before completion.
    After verification passes, record task or review-fix completion atomically:
@@ -50,8 +50,10 @@ Execute the **approved plan** strictly without unrequested refactoring. Inspect 
    `--complete` re-checks eligibility and scope, ticks only that item's acceptance criteria and `Progress` (or `Rn` checkbox), refreshes `Updated`, appends one four-cell log row, and preserves the approved fingerprint. It does **not** execute acceptance tests, stage files, or commit. Run at most one `--complete` per plan at a time, never from parallel sessions: atomic replacement is not a concurrency lock.
    - **No hand-editing T/R progress or log:** Never manually edit `Tn` acceptance checkboxes, `**Progress:**`, `Rn` checkboxes, or `Tn`/`Rn` rows in `## Implementation and verification log`; use `--complete`.
    - **Manual non-task updates:** Still update `## Specification changes`, `## Verification and definition of done`, `## Escalations` (when blocked) manually.
-   - Stage explicit task paths only (plus the plan's `history/<slug>.md` sidecar when it has one), commit using `{slug} {ID}: {summary}`, and run `bun run git:land plan/<slug>`. On `BLOCKED`, stop and report the message, unless the output ends with `REMEDY: agent:`, which you follow once ([§ Wrapper remedies](references/reporting.md#wrapper-remedies)). For sync, explicit-path `git add`, `git commit` and land, follow root `AGENTS.md` § Git workflow "Git write denial and approval" (`GIT WRITE DENIED:` handling, snapshot, approval and one verified replay).
-8. **Next item.** Return to step 2 with a fresh, narrow orientation for the next item. Do not carry earlier tasks' file contents forward unless the next task depends on them.
+   - Stage explicit task paths only (plus the plan's `history/<slug>.md` sidecar when it has one), commit using `{slug} {ID}: {summary}`, and run `bun run git:land plan/<slug>`. On `BLOCKED`, stop and report the message, unless the output ends with `REMEDY: agent:`, which you follow once ([§ Wrapper remedies](references/reporting.md#wrapper-remedies)). For sync, explicit-path `git add`, `git commit` and land, follow root `AGENTS.md` § Git workflow "Git write denial and approval".
+8. **Next item.** Return to step 2 with a fresh, narrow orientation; carry no earlier file contents forward unless the next task depends on them.
+
+A `T` task never merges or refreshes `main`; one blocked on a change in `main` escalates. Do all unchecked `main-conflict` R entries in one merge of `main`, as in [WORKFLOW](../../docs/WORKFLOW.md#corrections-archives-and-in-flight-branches).
 
 ## Stop and escalate
 

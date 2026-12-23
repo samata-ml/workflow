@@ -21,7 +21,7 @@ import plan_history
 import review_gate
 import task_gate
 import fix_provenance
-from git_land import read_integrations
+from git_land import pr_lane, read_integrations
 from markdown_literals import literal_mask, relative_target
 from reconcile_requests import (
     protect_plan_links,
@@ -153,8 +153,19 @@ def integrated_snapshot(path, base, integrated):
     return head, main
 
 
+def lane_refusal(path):
+    """Refuse --integrated in the pull-request lane, where closure precedes the pull request."""
+    if pr_lane(plan_root(path)):
+        raise ValueError(
+            "--integrated is for the private lane; in a pull-request repository close on "
+            "plan/<slug> before the pull request"
+        )
+
+
 @fix_provenance.original_history()
 def closure_errors(path, base="main", integrated=None):
+    if integrated is not None:
+        lane_refusal(path)
     errors = []
     try:
         text = review_gate.read(path)
@@ -681,6 +692,8 @@ def archive_legacy_locked(transaction, path):
 
 @fix_provenance.original_history()
 def close(path, agent, model, summary, base="main", integrated=None):
+    if integrated is not None:
+        lane_refusal(path)
     argv = ["bun", "run", "plans:close", "close", str(path), "--summary", summary]
     for flag, value in (("--agent", agent), ("--model", model), ("--base", base)):
         if value is not None:
@@ -968,9 +981,15 @@ def main():
                 args.plan, args.agent, args.model, args.summary, args.base, args.integrated
             )
             print(f"ARCHIVED: {destination}")
-            print(
-                f"Commit {args.plan.stem} closure: {args.summary}; ask the maintainer to approve integration."
-            )
+            if pr_lane(plan_root(args.plan)):
+                print(
+                    f"Commit {args.plan.stem} closure: {args.summary}; land on plan/{args.plan.stem}, "
+                    f"then hand the maintainer plan/{args.plan.stem} at its head to push and open a pull request."
+                )
+            else:
+                print(
+                    f"Commit {args.plan.stem} closure: {args.summary}; ask the maintainer to approve integration."
+                )
         return 0
     except (ValueError, OSError, UnicodeError) as exc:
         if args.command in {"record-subject-exception", "attest-subject-exception"}:
