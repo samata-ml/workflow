@@ -217,6 +217,98 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(lint_workflows.lint_text(text), [])
 
 
+RELEASE = VALID.replace("  pull_request:\n", "  workflow_dispatch:\n").replace(
+    "  verify:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n",
+    "  publish:\n    runs-on: ubuntu-24.04\n    environment: release\n"
+    "    permissions:\n      contents: write\n      id-token: write\n      attestations: write\n",
+)
+OTHER_JOB = f"""  other:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: {CHECKOUT}
+        with:
+          persist-credentials: false
+"""
+
+
+class ReleaseEnvironmentTest(unittest.TestCase):
+    def assertWriteRejected(self, text: str) -> None:
+        problems = lint_workflows.lint_text(text)
+        self.assertTrue(problems, text)
+        self.assertTrue(all("must be read or none" in p for p in problems), problems)
+
+    def release(self, old: str, new: str) -> str:
+        assert old in RELEASE, old
+        return RELEASE.replace(old, new)
+
+    def test_release_job_of_a_dispatch_only_workflow_may_write(self) -> None:
+        for trigger in (
+            "on:\n  workflow_dispatch:\n",
+            "on: workflow_dispatch\n",
+            "on: [workflow_dispatch]\n",
+            "on:\n  - workflow_dispatch\n",
+            "on:\n- workflow_dispatch\n",
+            '"on":\n  workflow_dispatch:\n    inputs:\n      tag:\n        type: string\n',
+        ):
+            with self.subTest(trigger=trigger):
+                text = self.release("on:\n  workflow_dispatch:\n", trigger)
+                self.assertEqual(lint_workflows.lint_text(text), [])
+
+    def test_mapping_environment_forms_pass(self) -> None:
+        for form in (
+            "environment:\n      name: release\n      url: https://example.test\n",
+            "environment: {name: release}\n",
+        ):
+            with self.subTest(form=form):
+                text = self.release("environment: release\n", form)
+                self.assertEqual(lint_workflows.lint_text(text), [])
+
+    def test_write_without_the_release_environment_fails(self) -> None:
+        for form in (
+            "",
+            "    environment: staging\n",
+            "    env:\n      environment: release\n",
+            "    environment:\n      name: staging\n",
+        ):
+            with self.subTest(form=form):
+                self.assertWriteRejected(self.release("    environment: release\n", form))
+
+    def test_write_in_a_job_beside_the_release_job_fails(self) -> None:
+        for text in (RELEASE + OTHER_JOB, self.release("jobs:\n", "jobs:\n" + OTHER_JOB)):
+            with self.subTest(text=text):
+                self.assertWriteRejected(text)
+                self.assertEqual(len(lint_workflows.lint_text(text)), 1)
+
+    def test_write_with_any_other_trigger_fails(self) -> None:
+        for trigger in (
+            "on: push\n",
+            "on: [workflow_dispatch, pull_request]\n",
+            "on:\n  - workflow_dispatch\n  - push\n",
+            "on:\n  workflow_dispatch:\n  pull_request:\n",
+            "on: {workflow_dispatch: {}, push: {}}\n",
+        ):
+            with self.subTest(trigger=trigger):
+                self.assertWriteRejected(self.release("on:\n  workflow_dispatch:\n", trigger))
+
+    def test_other_write_permissions_fail_in_the_release_job(self) -> None:
+        self.assertWriteRejected(self.release("contents: write", "actions: write"))
+
+    def test_inline_read_all_and_empty_pass_and_write_all_fails_in_any_job(self) -> None:
+        block = (
+            "    permissions:\n      contents: write\n      id-token: write\n"
+            "      attestations: write\n"
+        )
+        for inline in ("read-all", "{}"):
+            with self.subTest(inline=inline):
+                replacement = f"    permissions: {inline}\n"
+                self.assertEqual(lint_workflows.lint_text(self.release(block, replacement)), [])
+                text = mutate("    permissions:\n      contents: read\n", replacement)
+                self.assertEqual(lint_workflows.lint_text(text), [])
+        self.assertWriteRejected(self.release(block, "    permissions: write-all\n"))
+
+
 class RunnerTest(unittest.TestCase):
     def run_in(self, directory: Path) -> int:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):

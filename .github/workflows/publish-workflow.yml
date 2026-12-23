@@ -1,0 +1,84 @@
+name: publish-workflow
+
+# Publishes the reviewed workflow bundle from `main`. Only the `publish` job can write, and only
+# after the protected `release` environment approves it. See docs/workflow-release.md.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-workflow
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "FAIL publish: dispatch this workflow from main"
+            exit 1
+          fi
+      - name: Check out the dispatched commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13.1"
+      - name: Export, scan and assemble the bundle
+        run: |
+          python3 templates/public-release/build_bundle.py --source "$GITHUB_SHA" \
+            --bundle "$RUNNER_TEMP/dist/workflow-bundle.tar.gz" \
+            --release-manifest "$RUNNER_TEMP/dist/release-manifest.json"
+      - name: Hand the assets to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workflow-bundle
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workflow-bundle
+          path: dist
+      - name: Attest the bundle
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/workflow-bundle.tar.gz
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$ATTESTATION" dist/workflow-bundle.tar.gz.sigstore.json
+          tag="workflow-bundle-${GITHUB_SHA:0:12}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$tag" --notes "Workflow bundle built from $GITHUB_SHA." \
+            dist/workflow-bundle.tar.gz \
+            dist/workflow-bundle.tar.gz.sigstore.json \
+            dist/release-manifest.json
