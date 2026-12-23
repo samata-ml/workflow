@@ -1,10 +1,10 @@
 # Pull-request-only main for the lifecycle tooling
 
-**Status:** implemented | **Updated:** 2026-12-23T07:06:07Z
+**Status:** archived | **Updated:** 2026-12-23T09:15:34Z
 **Authors:** Claude Code (claude-opus-5-5) | **Created:** 2026-12-22T13:09:41Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-22T16:05:42Z | **Verification:** approved
 **Verified hash:** sha256:0bc5d619aa74f207cd3b3b36a6c2e207bee50299f9205bdec69e8f98576aa151
-**Implementation verified by:** — | **Implementation verified:** —
+**Implementation verified by:** Claude Code (claude-opus-5-5) | **Implementation verified:** 2026-12-23T09:15:34Z
 
 **History:** [history/pull-request-only-main.md](history/pull-request-only-main.md)
 
@@ -32,7 +32,7 @@
 
 - The backlog entry `codeowners-dir-star-nested-match`.
 - Agents pushing branches, opening pull requests or merging. The never-push rule stays (maintainer decision of 2026-12-22).
-- Consumer templates (`templates/samata-ml-AGENTS.md`, `templates/web-ml-AGENTS.md`, the onboarding files and settings templates) and the `templates/agent-permissions.md` runbook. Their repositories stay in the private lane until [v1-sibling-cuts.md](v1-sibling-cuts.md) adopts pull requests for them.
+- Consumer templates (`templates/samata-ml-AGENTS.md`, `templates/web-ml-AGENTS.md`, the onboarding files and settings templates) and the `templates/agent-permissions.md` runbook. Their repositories stay in the private lane until [v1-sibling-cuts.md](../v1-sibling-cuts.md) adopts pull requests for them.
 - Deriving `agent-workflow-integrations.log` records from GitHub merge commits, and post-merge closure.
 - The PR-Evidence grammar and every `verify_merge.py` rule other than the two update-merge extensions. Anything outside this repository's tooling and docs.
 
@@ -59,7 +59,7 @@
 
 ## Codebase context
 
-- **Relevant specifications:** `docs/WORKFLOW.md` L289 still says "The private `git:land` lane is unchanged". It has no lane rule and no `Check:` URL rule. `docs/repository-settings-baseline.md` L51 and L53 cover ruleset mode and required checks but say nothing about which run the PR page shows. `specification/HUMAN.md` L34 records Part C: organisation ruleset `static-checks` (id 30159671), retargeted to `samata-ml/workflow` only and pinned to `14e1195`. The archived plan [github-pull-requests-and-ci.md](archive/github-pull-requests-and-ci.md) required preserving `git:land` for private work, and this plan keeps that.
+- **Relevant specifications:** `docs/WORKFLOW.md` L289 still says "The private `git:land` lane is unchanged". It has no lane rule and no `Check:` URL rule. `docs/repository-settings-baseline.md` L51 and L53 cover ruleset mode and required checks but say nothing about which run the PR page shows. `specification/HUMAN.md` L34 records Part C: organisation ruleset `static-checks` (id 30159671), retargeted to `samata-ml/workflow` only and pinned to `14e1195`. The archived plan [github-pull-requests-and-ci.md](github-pull-requests-and-ci.md) required preserving `git:land` for private work, and this plan keeps that.
 - **Relevant implementation:**
   - `git_land.py` L111 names `INTEGRATIONS` in the common Git directory. `record_integrations` (L1430–L1464) is called only from `land` (L1422–L1423) when `target == "main" and approved`. `read_integrations` (L1698–L1720) is read by `plan_integrated` (L1743–L1769) and by `close_plan.py` L24/L127. `plan_integrated` requires `plan_archived`, then returns true when the plan tip is missing or an ancestor of the revision, when a record matches, or when `git cherry` shows no `+` lines. `tidy` (L1951–L2145) deletes archived plan branches through it (L2100). `_assess` (L1881–L1948) uses it for the one-hour finished rule. `_cleanup` (L1482–L1596) runs only on an approved land.
   - `close_plan.py`: `integrated_snapshot` needs a log record (L124–L129, `ValueError("No matching recorded plan integration")`). Without `--integrated`, `closure_errors` uses `on_plan_branch` (L90–L104, ancestry only, no log). L972 prints "ask the maintainer to approve integration".
