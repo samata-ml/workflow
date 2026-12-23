@@ -1,9 +1,9 @@
 # Dev Container migration
 
-**Status:** ready-for-review | **Updated:** 2026-12-23T10:36:58Z
+**Status:** ready | **Updated:** 2026-12-23T10:39:36Z
 **Authors:** Codex (GPT-6), Codex (gpt-6.2-sol), Claude Code (Claude Sonnet 5.5), Claude Code (claude-opus-5-5) | **Created:** 2026-11-28T15:22:43Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
-**Verified hash:** —
+**Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-23T10:39:36Z | **Verification:** approved
+**Verified hash:** sha256:c8ac46f86451bd3e9aa9f598ac77e1e92d6763d7cf5079e97b5061fae0ca0739
 **Implementation verified by:** — | **Implementation verified:** —
 
 **History:** [history/dev-container-migration.md](history/dev-container-migration.md)
