@@ -1,0 +1,36 @@
+{
+	"format": 1,
+	"base": "docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979",
+	"debianSnapshot": "20261221T000000Z",
+	"apt": ["bash", "ca-certificates", "coreutils", "curl", "git", "python3"],
+	"artifacts": {
+		"bun": {
+			"version": "1.4.3",
+			"url": {
+				"linux/amd64": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.3/bun-linux-x64.zip",
+				"linux/arm64": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.3/bun-linux-aarch64.zip"
+			}
+		},
+		"node": {
+			"version": "22.12.0",
+			"url": {
+				"linux/amd64": "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz",
+				"linux/arm64": "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-arm64.tar.xz"
+			}
+		},
+		"dprint": {
+			"version": "0.66.3",
+			"url": {
+				"linux/amd64": "https://github.com/dprint/dprint/releases/download/0.66.3/dprint-x86_64-unknown-linux-gnu.zip",
+				"linux/arm64": "https://github.com/dprint/dprint/releases/download/0.66.3/dprint-aarch64-unknown-linux-gnu.zip"
+			}
+		},
+		"ruff": {
+			"version": "0.17.6",
+			"url": {
+				"linux/amd64": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-gnu.tar.gz",
+				"linux/arm64": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-unknown-linux-gnu.tar.gz"
+			}
+		}
+	}
+}

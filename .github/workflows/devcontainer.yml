@@ -1,0 +1,221 @@
+name: devcontainer
+
+# Native container evidence for specification/plans/dev-container-migration.md. Read-only and
+# informational: these jobs are not listed in .github/pr-evidence.json or any ruleset. Each job
+# prints its blocks to the log and the step summary (hosted evidence protocol).
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: devcontainer-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  devcontainer-amd64:
+    name: devcontainer-amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: x86_64
+      PLATFORM: linux/amd64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the base in resolve mode
+        id: resolve_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=resolve -t workflow-resolve devcontainer/base
+      - name: Print the installed tool versions as vscode
+        id: tool_versions
+        run: |
+          docker run --rm --pull never --user vscode workflow-resolve bash -euo pipefail -c '
+            id
+            uname -m
+            bun --version
+            node --version
+            npm --version
+            python3 --version
+            git --version
+            dprint --version
+            ruff --version
+          '
+      - name: Print the resolution block
+        id: resolution_block
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-resolve \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/report.json"
+          python3 -I - "$RUNNER_TEMP/report.json" >"$RUNNER_TEMP/resolution.txt" <<'PY'
+          import hashlib, json, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              report = json.load(handle)
+          line = json.dumps(report, sort_keys=True, separators=(",", ":"))
+          digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+          print(f"workflow-toolchain-resolution v1 {report['platform']} sha256={digest}")
+          print(line)
+          PY
+          cat "$RUNNER_TEMP/resolution.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/resolution.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-amd64
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_RESOLVE_BUILD: ${{ steps.resolve_build.outcome }}
+          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
+          CHECK_RESOLUTION_BLOCK: ${{ steps.resolution_block.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-resolve uname -m) ||
+            image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.resolve_build=$(verdict "$CHECK_RESOLVE_BUILD")"
+            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
+            echo "check.resolution_block=$(verdict "$CHECK_RESOLUTION_BLOCK")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  devcontainer-arm64:
+    name: devcontainer-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: aarch64
+      PLATFORM: linux/arm64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the base in resolve mode
+        id: resolve_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=resolve -t workflow-resolve devcontainer/base
+      - name: Print the installed tool versions as vscode
+        id: tool_versions
+        run: |
+          docker run --rm --pull never --user vscode workflow-resolve bash -euo pipefail -c '
+            id
+            uname -m
+            bun --version
+            node --version
+            npm --version
+            python3 --version
+            git --version
+            dprint --version
+            ruff --version
+          '
+      - name: Print the resolution block
+        id: resolution_block
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-resolve \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/report.json"
+          python3 -I - "$RUNNER_TEMP/report.json" >"$RUNNER_TEMP/resolution.txt" <<'PY'
+          import hashlib, json, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              report = json.load(handle)
+          line = json.dumps(report, sort_keys=True, separators=(",", ":"))
+          digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+          print(f"workflow-toolchain-resolution v1 {report['platform']} sha256={digest}")
+          print(line)
+          PY
+          cat "$RUNNER_TEMP/resolution.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/resolution.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-arm64
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_RESOLVE_BUILD: ${{ steps.resolve_build.outcome }}
+          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
+          CHECK_RESOLUTION_BLOCK: ${{ steps.resolution_block.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-resolve uname -m) ||
+            image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.resolve_build=$(verdict "$CHECK_RESOLVE_BUILD")"
+            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
+            echo "check.resolution_block=$(verdict "$CHECK_RESOLUTION_BLOCK")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

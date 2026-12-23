@@ -1,0 +1,509 @@
+"""Hermetic contract tests for the Dev Container files: no Docker, apt or network."""
+
+import contextlib
+import copy
+import hashlib
+import importlib.util
+import io
+import json
+import re
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+BASE = ROOT / "devcontainer" / "base"
+INSTALLER = BASE / "install_toolchain.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "devcontainer.yml"
+
+
+def load_installer():
+    spec = importlib.util.spec_from_file_location("install_toolchain", INSTALLER)
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True  # Keep __pycache__ out of the Docker build context.
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+toolchain = load_installer()
+INPUTS_BYTES = (BASE / "toolchain.inputs.json").read_bytes()
+INPUTS = json.loads(INPUTS_BYTES)
+
+
+def ci_versions() -> dict[str, str]:
+    text = (ROOT / ".github" / "workflows" / "verify.yml").read_text(encoding="utf-8")
+    return {
+        tool: re.search(rf'^\s*{tool}-version:\s*"([^"]+)"\s*$', text, re.M).group(1)
+        for tool in ("bun", "node")
+    }
+
+
+def synthetic_entry(platform: str) -> dict:
+    return {
+        "apt": {name: f"1.0-{index}" for index, name in enumerate(INPUTS["apt"], 1)},
+        "artifacts": {
+            tool: {
+                "version": source["version"],
+                "url": source["url"][platform],
+                "sha256": hashlib.sha256(f"{tool} {platform}".encode()).hexdigest(),
+            }
+            for tool, source in INPUTS["artifacts"].items()
+        },
+    }
+
+
+def shared_pins() -> dict:
+    return {
+        "inputsSha256": hashlib.sha256(INPUTS_BYTES).hexdigest(),
+        "base": INPUTS["base"],
+        "debianSnapshot": INPUTS["debianSnapshot"],
+    }
+
+
+def synthetic_lock() -> dict:
+    return {
+        "format": 1,
+        **shared_pins(),
+        "platforms": {platform: synthetic_entry(platform) for platform in toolchain.PLATFORMS},
+    }
+
+
+def synthetic_report(platform: str) -> dict:
+    return {"format": 1, "platform": platform, **shared_pins(), **synthetic_entry(platform)}
+
+
+def block(report: dict, platform: str | None = None) -> str:
+    line = json.dumps(report, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+    platform = platform or report["platform"]
+    return f"workflow-toolchain-resolution v1 {platform} sha256={digest}\n{line}\n"
+
+
+class TemporaryCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="devcontainer-")
+        self.addCleanup(temporary.cleanup)
+        self.tmp = Path(temporary.name)
+
+    def file(self, name: str, content: str | bytes | dict) -> str:
+        path = self.tmp / name
+        if isinstance(content, dict):
+            content = json.dumps(content)
+        path.write_bytes(content.encode() if isinstance(content, str) else content)
+        return str(path)
+
+    def call(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = toolchain.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+
+class InputsAndLockTest(unittest.TestCase):
+    def test_real_inputs_are_valid_and_match_ci(self) -> None:
+        inputs = toolchain.validate_inputs(copy.deepcopy(INPUTS))
+        toolchain.check_ci_versions(inputs, ci_versions())
+
+    def test_dockerfile_repeats_the_inputs(self) -> None:
+        text = (BASE / "Dockerfile").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^FROM\s+(\S+)", text, re.M), [INPUTS["base"]])
+        self.assertEqual(
+            re.findall(r"^ARG DEBIAN_SNAPSHOT=(\S+)", text, re.M), [INPUTS["debianSnapshot"]]
+        )
+        self.assertIn("ARG TOOLCHAIN_MODE=locked\n", text)
+
+    def test_build_context_admits_only_the_toolchain_files(self) -> None:
+        lines = (BASE / ".dockerignore").read_text(encoding="utf-8").split()
+        self.assertEqual(lines[0], "*")
+        self.assertEqual(
+            set(lines[1:]),
+            {
+                "!Dockerfile",
+                "!.dockerignore",
+                "!toolchain.inputs.json",
+                "!toolchain.lock.json",
+                "!install-toolchain.sh",
+                "!install_toolchain.py",
+            },
+        )
+
+    def test_synthetic_lock_is_valid(self) -> None:
+        toolchain.validate_lock(synthetic_lock(), INPUTS_BYTES)
+
+    def test_negative_locks_are_refused(self) -> None:
+        def missing(lock):
+            del lock["platforms"]["linux/arm64"]
+
+        def extra(lock):
+            lock["platforms"]["linux/arm/v7"] = lock["platforms"]["linux/arm64"]
+
+        def pin(lock):
+            return lock["platforms"]["linux/amd64"]["artifacts"]["bun"]
+
+        cases = {
+            "missing platform": missing,
+            "extra platform": extra,
+            "non-HTTPS URL": lambda lock: pin(lock).update(url="http://example.test/bun.zip"),
+            "uppercase checksum": lambda lock: pin(lock).update(sha256="A" * 64),
+            "short checksum": lambda lock: pin(lock).update(sha256="a" * 63),
+        }
+        for label, mutate in cases.items():
+            with self.subTest(label):
+                lock = synthetic_lock()
+                mutate(lock)
+                with self.assertRaises(toolchain.ToolchainError):
+                    toolchain.validate_lock(lock, INPUTS_BYTES)
+
+    def test_version_differing_from_ci_is_refused(self) -> None:
+        for tool in ("bun", "node"):
+            with self.subTest(tool):
+                inputs = copy.deepcopy(INPUTS)
+                inputs["artifacts"][tool]["version"] = "0.0.1"
+                with self.assertRaisesRegex(toolchain.ToolchainError, "differs from CI"):
+                    toolchain.check_ci_versions(inputs, ci_versions())
+
+    def test_bootstrap_refuses_an_unknown_mode_before_any_step(self) -> None:
+        result = subprocess.run(
+            ["bash", str(BASE / "install-toolchain.sh"), "update", "linux/amd64"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown TOOLCHAIN_MODE: update", result.stderr)
+
+
+class CommandLineTest(TemporaryCase):
+    def run_script(self, *argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-B", str(INSTALLER), *argv],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_exit_codes(self) -> None:
+        lock = self.file("lock.json", synthetic_lock())
+        missing_pin = synthetic_lock()
+        del missing_pin["platforms"]["linux/amd64"]["artifacts"]["ruff"]["sha256"]
+        missing_pin = self.file("missing-pin.json", missing_pin)
+        check = ("--check", "--lock")
+        cases = (
+            (0, ("--help",)),
+            (0, (*check, lock, "--platform", "linux/amd64")),
+            (2, (*check, lock, "--platform", "linux/amd64", "--unknown")),
+            (2, ("--lock", lock)),
+            (2, ("--check", "--compare", "--lock", lock)),
+            (2, (*check, lock)),
+            (1, (*check, lock, "--platform", "linux/riscv64")),
+            (1, (*check, str(self.tmp / "absent.json"), "--platform", "linux/amd64")),
+            (1, (*check, missing_pin, "--platform", "linux/amd64")),
+        )
+        for code, argv in cases:
+            with self.subTest(argv=argv):
+                result = self.run_script(*argv)
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code:
+                    self.assertTrue(result.stderr)
+
+    def test_import_performs_no_io(self) -> None:
+        probe = """
+import sys, __future__, argparse, hashlib, http.client, json, os, re, subprocess, tarfile, tempfile
+import time, urllib.parse, urllib.request, zipfile, pathlib
+code = compile(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1], "exec")
+events = []
+watched = ("open", "os.", "subprocess.", "socket.", "urllib.", "shutil.", "tempfile.")
+sys.addaudithook(lambda name, args: events.append(name) if name.startswith(watched) else None)
+exec(code, {"__name__": "install_toolchain", "__doc__": None})
+seen = list(events)
+print(seen)
+"""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", probe, str(INSTALLER)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "[]"), result.stderr)
+
+
+class InstallTest(TemporaryCase):
+    """The locked and resolve steps with apt, dpkg, download and install replaced."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.downloads = self.tmp / "downloads"
+        self.downloads.mkdir()
+        self.inputs = self.file("inputs.json", INPUTS_BYTES)
+        self.baseline = self.file("base.tsv", "installed\tbash\t1.0-1\ninstalled\tdash\t1\n")
+        self.report = self.tmp / "out" / "report.json"
+        entry = synthetic_entry("linux/amd64")
+        self.installed = {**entry["apt"], "dash": "1", "libadded": "2.0"}
+        self.apt = self.replace("apt_install")
+        self.replace("installed_packages", return_value=self.installed)
+        self.download = self.replace("download", side_effect=self.fake_download)
+        self.install_artifact = self.replace("install_artifact")
+        patcher = mock.patch.object(tempfile, "tempdir", str(self.downloads))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def replace(self, name: str, **options) -> mock.Mock:
+        patcher = mock.patch.object(toolchain, name, **options)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    @staticmethod
+    def fake_download(url: str, destination: Path) -> None:
+        for tool, source in INPUTS["artifacts"].items():
+            for platform, candidate in source["url"].items():
+                if candidate == url:
+                    destination.write_bytes(f"{tool} {platform}".encode())
+
+    def install(self, mode: str, lock: dict | None = None, inputs: str | None = None):
+        argv = [f"--{mode}", "--inputs", inputs or self.inputs, "--platform", "linux/amd64"]
+        argv += ["--report", str(self.report), "--baseline", self.baseline]
+        if lock is not None:
+            argv += ["--lock", self.file("lock.json", lock)]
+        elif mode == "locked":
+            argv += ["--lock", str(self.tmp / "absent.json")]
+        return self.call(*argv)
+
+    def assert_nothing_installed(self) -> None:
+        self.install_artifact.assert_not_called()
+        self.assertEqual(list(self.downloads.iterdir()), [])
+        self.assertFalse(self.report.exists())
+
+    def test_locked_installs_the_pins_and_reports_the_added_set(self) -> None:
+        lock = synthetic_lock()
+        code, _, err = self.install("locked", lock)
+        self.assertEqual(code, 0, err)
+        pins = lock["platforms"]["linux/amd64"]["apt"]
+        self.apt.assert_called_once_with([f"{n}={v}" for n, v in sorted(pins.items())])
+        self.assertEqual(self.install_artifact.call_count, len(toolchain.TOOLS))
+        report = toolchain.validate_report(json.loads(self.report.read_text()))
+        self.assertEqual(report["apt"], {**pins, "libadded": "2.0"})
+        self.assertEqual(list(self.downloads.iterdir()), [])
+
+    def test_resolve_reports_computed_checksums(self) -> None:
+        code, _, err = self.install("resolve")
+        self.assertEqual(code, 0, err)
+        self.apt.assert_called_once_with(INPUTS["apt"])
+        report = json.loads(self.report.read_text())
+        self.assertEqual(report["artifacts"], synthetic_entry("linux/amd64")["artifacts"])
+        self.assertEqual(report["inputsSha256"], shared_pins()["inputsSha256"])
+
+    def test_checksum_mismatch_installs_nothing(self) -> None:
+        lock = synthetic_lock()
+        lock["platforms"]["linux/amd64"]["artifacts"]["ruff"]["sha256"] = "0" * 64
+        code, _, err = self.install("locked", lock)
+        self.assertEqual(code, 1)
+        self.assertIn("checksum mismatch for ruff", err)
+        self.assert_nothing_installed()
+
+    def test_failed_download_installs_nothing(self) -> None:
+        self.download.side_effect = OSError("unreachable")
+        code, _, err = self.install("resolve")
+        self.assertEqual(code, 1)
+        self.assertIn("download failed for bun", err)
+        self.assert_nothing_installed()
+
+    def test_locked_without_a_lock_fails(self) -> None:
+        code, _, err = self.install("locked")
+        self.assertEqual(code, 1)
+        self.assertIn("lock missing", err)
+        self.apt.assert_not_called()
+
+    def test_bootstrap_python_differing_from_the_pin_fails(self) -> None:
+        self.installed["python3"] = "9.9"
+        code, _, err = self.install("locked", synthetic_lock())
+        self.assertEqual(code, 1)
+        self.assertIn("python3", err)
+        self.apt.assert_not_called()
+        self.assert_nothing_installed()
+
+    def test_resolve_refuses_a_non_https_url(self) -> None:
+        inputs = copy.deepcopy(INPUTS)
+        inputs["artifacts"]["bun"]["url"]["linux/amd64"] = "http://example.test/bun.zip"
+        code, _, err = self.install("resolve", inputs=self.file("http.json", inputs))
+        self.assertEqual(code, 1)
+        self.assertIn("not HTTPS", err)
+        self.download.assert_not_called()
+        self.assert_nothing_installed()
+
+
+class ArtifactExtractionTest(TemporaryCase):
+    def test_zip_tar_and_node_layouts(self) -> None:
+        prefix = self.tmp / "prefix"
+        with zipfile.ZipFile(self.tmp / "bun", "w") as bundle:
+            bundle.writestr("bun-linux-x64/bun", "bun")
+        (self.tmp / "ruff-source").mkdir()
+        (self.tmp / "ruff-source" / "ruff").write_text("ruff")
+        with tarfile.open(self.tmp / "ruff", "w:gz") as bundle:
+            bundle.add(self.tmp / "ruff-source" / "ruff", "ruff-x86_64/ruff")
+        with tarfile.open(self.tmp / "node", "w:xz") as bundle:
+            for name in ("node", "npm", "npx"):
+                bundle.add(self.tmp / "ruff-source" / "ruff", f"node-v1.0.0-linux-x64/bin/{name}")
+        for tool in ("bun", "ruff", "node"):
+            toolchain.install_artifact(tool, "1.0.0", self.tmp / tool, prefix)
+        for name, content in {"bun": "bun", "bunx": "bun", "ruff": "ruff", "npm": "ruff"}.items():
+            self.assertEqual((prefix / "bin" / name).read_text(), content)
+
+
+class LockWriterTest(TemporaryCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.inputs = self.file("inputs.json", INPUTS_BYTES)
+        self.out = self.tmp / "toolchain.lock.json"
+        self.amd64 = self.file("amd64", block(synthetic_report("linux/amd64")))
+        self.arm64 = self.file("arm64", block(synthetic_report("linux/arm64")))
+
+    def write_lock(self, *reports: str) -> tuple[int, str, str]:
+        argv = ["--write-lock", "--inputs", self.inputs, "--out", str(self.out)]
+        for report in reports:
+            argv += ["--report", report]
+        return self.call(*argv)
+
+    def test_writes_a_valid_stable_lock(self) -> None:
+        self.assertEqual(self.write_lock(self.amd64, self.arm64)[0], 0)
+        first = self.out.read_bytes()
+        toolchain.validate_lock(json.loads(first), INPUTS_BYTES)
+        self.assertEqual(self.write_lock(self.arm64, self.amd64)[0], 0)
+        self.assertEqual(self.out.read_bytes(), first)
+
+    def test_refuses_bad_blocks_and_writes_nothing(self) -> None:
+        good = block(synthetic_report("linux/amd64"))
+        header, line = good.splitlines()
+        other_inputs = synthetic_report("linux/amd64")
+        other_inputs["inputsSha256"] = "0" * 64
+        malformed = synthetic_report("linux/amd64")
+        malformed["artifacts"]["bun"]["sha256"] = "XYZ"
+        cases = {
+            "tampered line": f"{header}\n{line.replace('1.0-1', '1.0-9')}\n",
+            "wrong header hash": f"{header[:-64]}{'0' * 64}\n{line}\n",
+            "wrong header": good.replace(" v1 ", " v2 "),
+            "header platform": block(synthetic_report("linux/amd64"), "linux/arm64"),
+            "mismatched inputs": block(other_inputs),
+            "malformed checksum": block(malformed),
+        }
+        for label, content in cases.items():
+            with self.subTest(label):
+                code, _, err = self.write_lock(self.file("bad", content), self.arm64)
+                self.assertEqual(code, 1, err)
+                self.assertFalse(self.out.exists())
+        for label, reports in {
+            "repeated platform": (self.amd64, self.amd64),
+            "missing platform": (self.amd64,),
+        }.items():
+            with self.subTest(label):
+                code, _, err = self.write_lock(*reports)
+                self.assertEqual(code, 1, err)
+                self.assertIn(label, err)
+                self.assertFalse(self.out.exists())
+
+    def test_compare_reports_match_or_the_differing_key(self) -> None:
+        lock = self.file("lock.json", synthetic_lock())
+        report = synthetic_report("linux/arm64")
+        argv = ("--compare", "--lock", lock, "--report")
+        code, out, _ = self.call(*argv, self.file("report.json", report))
+        self.assertEqual((code, out), (0, "MATCH linux/arm64\n"))
+        report["apt"]["git"] = "9.9"
+        code, out, err = self.call(*argv, self.file("report.json", report))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("MISMATCH apt.git", err)
+
+
+class WorkflowTest(unittest.TestCase):
+    RUNNERS = {
+        "devcontainer-amd64": "ubuntu-24.04",
+        "devcontainer-arm64": "ubuntu-24.04-arm",
+        "devcontainer-adoption": "ubuntu-24.04",
+        "devcontainer-desktop": "ubuntu-24.04",
+        "devcontainer-unattended": "ubuntu-24.04",
+    }
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = WORKFLOW.read_text(encoding="utf-8")
+        head, jobs = cls.text.split("\njobs:\n")
+        cls.head = head
+        parts = re.split(r"^  ([A-Za-z0-9_-]+):\n", jobs, flags=re.M)
+        cls.jobs = dict(zip(parts[1::2], parts[2::2]))
+
+    @staticmethod
+    def run_scripts(job: str) -> list[str]:
+        blocks = re.findall(r"^( +)run: \|\n((?:(?:\1 .*)?\n)+)", job, re.M)
+        return [body for _, body in blocks] + re.findall(r"^ +run: (?!\|)(.+)$", job, re.M)
+
+    def test_trigger_permissions_and_concurrency(self) -> None:
+        self.assertIn("\non:\n  pull_request:\n\npermissions: {}\n", self.head)
+        self.assertIn(
+            "group: devcontainer-${{ github.event.pull_request.number }}\n"
+            "  cancel-in-progress: true",
+            self.head,
+        )
+
+    def test_jobs(self) -> None:
+        self.assertLessEqual({"devcontainer-amd64", "devcontainer-arm64"}, set(self.jobs))
+        for name, job in self.jobs.items():
+            with self.subTest(name):
+                self.assertIn(f"\n    runs-on: {self.RUNNERS[name]}\n", f"\n{job}")
+                self.assertRegex(job, r"(?m)^    timeout-minutes: \d+$")
+                self.assertRegex(job, r"(?m)^    permissions:\n      contents: read\n    \S")
+                self.assertIn("ref: ${{ github.event.pull_request.head.sha }}", job)
+                self.assertIn("persist-credentials: false", job)
+                for use in re.findall(r"uses:\s*(\S+)", job):
+                    self.assertRegex(use, r"@[0-9a-f]{40}$")
+                for script in self.run_scripts(job):
+                    self.assertNotIn("${{", script)
+
+    def test_forbidden_constructs(self) -> None:
+        code = "\n".join(line.split("#")[0] for line in self.text.splitlines())
+        for word in ("image:", "secrets.", "pull_request_target", "setup-qemu-action", "binfmt"):
+            with self.subTest(word):
+                self.assertNotRegex(code, rf"(?m)(?<![\w-]){re.escape(word)}")
+
+    def test_run_steps_start_only_digest_pinned_or_locally_built_images(self) -> None:
+        with_value = {"--user", "--pull", "--platform", "--name", "--network", "--entrypoint"}
+        with_value |= {"-p", "-v", "-e", "-w", "-u", "--mount", "--env", "--publish", "--volume"}
+        for name, job in self.jobs.items():
+            script = "\n".join(self.run_scripts(job)).replace("\\\n", " ")
+            built = set(re.findall(r" -t (\S+)", script))
+            for command in re.findall(r"docker (?:run|create|pull) ([^\n]*)", script):
+                words = iter(shlex.split(command.split("'")[0]))
+                for word in words:
+                    if word in with_value:
+                        next(words)
+                    elif not word.startswith("-"):
+                        with self.subTest(job=name, image=word):
+                            self.assertTrue(word in built or "@sha256:" in word)
+                        break
+
+    def test_committed_workflow_passes_the_pins_check(self) -> None:
+        sys.path.insert(0, str(ROOT / "templates" / "github"))
+        self.addCleanup(sys.path.remove, str(ROOT / "templates" / "github"))
+        from fixture_repo import Repo, run_script
+
+        repo = Repo()
+        self.addCleanup(repo.cleanup)
+        base = repo.commit({"README.md": "base\n"}, "base")
+        head = repo.commit({".github/workflows/devcontainer.yml": self.text}, "workflow")
+        result = run_script("static_check.py", repo, "pins", "--base", base, "--head", head)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 changed workflow file(s)", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
