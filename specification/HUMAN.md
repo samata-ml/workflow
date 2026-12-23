@@ -2,6 +2,14 @@
 
 Record maintainer decisions, approvals and manual observations here as new work begins.
 
+- [ ] Public issue intake: disclosure and cut responsibilities (v1-github-intake-and-adoption). Maintainer actions for each repository's migration; the agent applies no setting and posts no issue.
+  1. Decide, record by record, which ledger items are public (`private: false`) and approve each public title and body before any issue is created.
+  2. Create the labels (`deferred`, `maintainer-action`, `request`, `plan`, `accepted`, `needs-triage`, `plan:draft`, `plan:ready-for-review`, `plan:ready`, `plan:implemented`) and the `V1` and `post-V1` milestones in each public repository.
+  3. Enable organisation Discussions with an `Ideas` category, choose the source repository, and record it here.
+  4. Create the private organisation Project with the fields `Kind`, `Owner` and `Release`.
+  5. Write the ledger in the legacy private checkout, run `check`, capture existing issues, run `plan`, and create the issues by hand.
+  6. Migrate this repository's `codeowners-dir-star-nested-match` backlog row: create its `deferred` issue with `Key: codeowners-dir-star-nested-match`, then add the frozen-backlog pointer sentence as line 5 of `specification/plans/BACKLOG.md` and the maintainer-action pointer after the `HUMAN.md` heading.
+  - Steps and the checklist: [public issue intake adoption](../docs/consumer-adoption.md#public-issue-intake-adoption).
 - [x] PR/CI rehearsal (github-pull-requests-and-ci). Maintainer actions on a disposable organisation repository with a fork; the agent applies no setting.
   1. Confirm `.github/MAINTAINERS`: it already names you as `alexduncan 710774+alexduncan@users.noreply.github.com` (maintainer decision of 2026-12-21). Add every other email your commits use, and set a stable `user.email`.
   2. Apply Part C of `docs/repository-settings-baseline.md`: the `pr-checks` and `code-owners` rulesets and the organisation `workflows` rule. Record whether the organisation accepted the rule (ruleset mode) or you used the fallback caller.
