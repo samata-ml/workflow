@@ -33,7 +33,7 @@ BUNDLE_ASSET = "workflow-bundle.tar.gz"
 ATTESTATION_ASSET = f"{BUNDLE_ASSET}.sigstore.json"
 BUNDLE_MANIFEST = "bundle-manifest.json"
 # Bundle-set paths outside the skill directories; each must be tracked in the built commit.
-BUNDLE_FILES = ("subagents/codebase-scout.md",)
+BUNDLE_FILES = ("subagents/codebase-scout.md", "templates/public-release/install_workflow.py")
 
 
 def bundle_skills(paths) -> set[str]:

@@ -30,6 +30,7 @@ BUNDLE_SET = {
     "global-skills/alpha/references/note.md": "# Note\n\n[Skill](../SKILL.md)\n",
     "global-skills/alpha/scripts/run.py": "print('run')\n",
     "subagents/codebase-scout.md": "# Scout\n",
+    "templates/public-release/install_workflow.py": "print('install')\n",
 }
 OUTSIDE = {
     "README.md": "# Readme\n",

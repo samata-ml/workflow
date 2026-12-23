@@ -20,6 +20,93 @@ This guide is a one-time setup for a consumer repository (`web-ml`, `samata-ml`,
 5. Add a root `.ignore` (honoured by ripgrep, Grep and Glob) listing `specification/plans/archive/`, `specification/plans/history/` and `specification/requests/archive/`, so routine searches skip archived records. Read those files by explicit path; `review-codebase` takes archived plan names from the index.
 6. Keep `specification/plans/README.md` to a title, one line pointing to `agent-workflow/docs/WORKFLOW.md` for the lifecycle, and the plan table. Do not restate the lifecycle, `AGENTS.md` sections or adoption history there, and keep each Description cell to 250 bytes or fewer (`plans:check` warns above that).
 
+## Clone-local workflow install
+
+An adopting repository installs one reviewed workflow revision into an ignored `.workflow/` directory of its own clone. It needs Python 3, Git and no credentials, home install or sibling checkout. This replaces step 4 of §1 for adopters; the `samata-ml/workflow` hub keeps its own [isolated session profile](isolated-session-profile.md).
+
+### Set up
+
+1. Add `.workflow/`, `.claude/settings.local.json`, `.claude/worktrees/` and `.worktrees/` to `.gitignore`. Every worktree directory inside the primary checkout must be ignored, or the reviewer guard refuses it.
+2. Copy `templates/public-release/install_workflow.py` from the reviewed workflow commit to `scripts/dev/install-workflow.py`.
+3. Commit `scripts/dev/workflow.lock.json`, starting from `templates/public-release/workflow.lock.example.json`. Take `commit` and `bundle.sha256` from the release's `release-manifest.json`, set both bundle URLs to that release's tag, list the skills to install in sorted order, and keep the signer. The lock pins cosign by version and per-platform SHA-256. Check those digests against the cosign release when you change them.
+4. Install, from a checkout of the trusted ref (local `main`) only, because `install` also writes the launcher that reviewer sessions run:
+
+   ```bash
+   python3 scripts/dev/install-workflow.py install
+   ```
+
+`verify` makes the same checks without installing and prints one JSON result. Exit status `0` is success, `1` a verification or guard failure and `2` a usage or lock-format error.
+
+Downloading needs `github.com`, the release asset host it redirects to (`release-assets.githubusercontent.com` or `objects.githubusercontent.com`) and the Sigstore TUF host (`tuf-repo-cdn.sigstore.dev`). Once the lock gains `image`, `ghcr.io` is needed too.
+
+One install serves the primary checkout and every linked worktree, at the primary checkout's `.workflow/`. A clone whose Git directory is not named `.git` (bare or separate Git directory) is refused. Every command also refuses when `.workflow/` is not ignored, or when the current worktree, the primary checkout or the trusted ref tracks anything under `.workflow/`, because checking out such a branch would silently replace installed files.
+
+Links in installed skills that leave the bundle point at the reviewed commit on `github.com`; see [links in the bundle](workflow-release.md#links-in-the-bundle).
+
+### Start a session
+
+`session` runs the client with `HOME` set to `.workflow/profile/` and sets no other variable, so sign in once under that profile. Do not copy credentials into it. Unset any variable that points the client at another configuration directory, such as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, for example with `env -u CLAUDE_CONFIG_DIR -u CODEX_HOME` before the command.
+
+**Author sessions** run only on maintainer branches. They need the install to match the worktree's lock, so run `install` again after the lock changes.
+
+**Reviewer sessions** start only through the trusted launcher that `install` copied from the verified bundle. Run it from the reviewer's session worktree, and never run anything from the reviewed workspace, including its `scripts/dev/install-workflow.py`. `<primary>` is the primary checkout's absolute path, and `--reviewed-ref` names the branch the session will `git:sync` onto (`HEAD` when the worktree is already at the commit under review).
+
+| Client      | Author                                                                                   | Reviewer                                                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `python3 scripts/dev/install-workflow.py session --role author -- claude`                | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --reviewed-ref plan/<slug> -- claude`                |
+| Codex       | `python3 scripts/dev/install-workflow.py session --role author -- codex`                 | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --reviewed-ref plan/<slug> -- codex`                 |
+| Antigravity | `python3 scripts/dev/install-workflow.py session --role author -- <antigravity-command>` | `python3 <primary>/.workflow/bin/install_workflow.py session --role reviewer --reviewed-ref plan/<slug> -- <antigravity-command>` |
+
+### Reviewer guard
+
+At launch the guard compares Git's records with the trusted ref (default local `main`; `--trusted-ref` changes it). A path is guarded when any component begins with `.`, when its last component is one of the instruction file names below (ignoring case) or when it is the lock or the installer copy:
+
+<!-- guarded-patterns -->
+
+```text
+**/.*
+**/AGENTS.md
+**/AGENTS.override.md
+**/CLAUDE.md
+**/CLAUDE.local.md
+**/GEMINI.md
+scripts/dev/workflow.lock.json
+scripts/dev/install-workflow.py
+```
+
+- **R1:** no uncommitted change (staged, unstaged or untracked) touches a guarded path, a symlink or a submodule.
+- **R2:** neither the workspace `HEAD` nor the tip of `--reviewed-ref` changes a guarded path, a symlink or a submodule relative to the trusted commit.
+- **R3:** every guarded symlink in the trusted tree is relative and names a guarded regular file, such as `CLAUDE.md` linking to `AGENTS.md`.
+- **R4:** in a linked worktree inside the primary checkout, R1 and R2 also hold for the primary checkout and its `HEAD`, whose instruction files a client loads from above.
+
+R2 compares the two trees directly, so a branch that lags the trusted ref is also refused where the trusted ref changed a guarded path. Refresh or rebase the branch first; in the pull-request lane, refresh the plan branch from `main`.
+
+**A branch that changes guarded paths, symlinks or submodules** (for example `AGENTS.md`, `.claude/settings.json`, `.github/workflows/` or the lock) cannot be reviewed from its own worktree. Start a reviewer session in a worktree at the trusted ref with `--reviewed-ref HEAD`, and read the branch as diff data with `git diff <trusted ref>...<branch>` and `git show <branch>:<path>`. Do not check it out in that workspace or `git:sync` onto it.
+
+The guard checks once, at launch, and protects only configuration loaded from the workspace. It does not cover:
+
+- commits that reach the workspace after launch other than the checked tip: a `git:sync` or checkout onto another ref, a fetch, or the reviewed ref moving. Start a new reviewer session for a moved target. The primary checkout is also checked only at launch.
+- local state written by you or by running code, including ignored files such as `.claude/settings.local.json`, client state in `.workflow/profile/`, uncommitted unguarded changes and anything a `.gitattributes` filter or an index `skip-worktree` or `assume-unchanged` bit hides from `git status`. Do not start a reviewer session in a worktree an author session has used.
+- files that trusted configuration names by reference (`@` imports, hook and MCP server commands, formatter configuration that `.githooks/pre-commit` reads). Keep them in guarded locations, such as `.claude/hooks/`.
+- the reviewed branch's code that the reviewer runs on purpose, which runs under the trusted sandbox policy.
+- directories above the primary checkout, and targets of unguarded symlinks of the trusted tree that lie outside the repository.
+
+Running any other script from an unreviewed branch is outside this trust model.
+
+### Roll back
+
+Revert the lock commit and run `install` again. The previous bundle comes back, and from the image release on, the previous image pin with it. Sign-in state and other files in `.workflow/profile/` stay.
+
+### Client certification
+
+A client is supported only after both [supported client checks](isolated-session-profile.md#supported-clients) pass through `session --role author` and `session --role reviewer` in an adopter clone. Both need an interactive sign-in under the new profile.
+
+| Client      | Version                    | Result                     |
+| ----------- | -------------------------- | -------------------------- |
+| Claude Code | 2.1.357                    | Not yet certified: not run |
+| Codex       | Not installed for this run | Not yet certified: not run |
+| Antigravity | Not recorded               | Not yet certified: not run |
+
 ## 2. `package.json` scripts and test baseline
 
 Add the scripts in the template's "Adoption" block (`plans:*`, `plans:baseline` and `git:*`) to the consumer's existing `package.json`, and follow that block's `plans:baseline` composition rules. `skills:test` belongs to `agent-workflow` only, so do not copy it.

@@ -8,6 +8,10 @@ The shared community files (contribution, security and conduct guidance, fork te
 
 Pull request and merge-evidence rules are in the [pull requests and merge evidence](../docs/WORKFLOW.md#pull-requests-and-merge-evidence) section of the workflow guide.
 
+## Published artefacts and adoption
+
+The published bundle, its release manifest and the pins an adopter records are described in [workflow bundle release](../docs/workflow-release.md). An adopting repository installs a reviewed revision into its own clone with the [clone-local workflow install](../docs/consumer-adoption.md#clone-local-workflow-install).
+
 ## Work entry points
 
 **Public work** enters through GitHub issues. Each public repository takes new deferred work as an issue labelled `deferred`, public maintainer actions as issues labelled `maintainer-action`, and requests from other repositories as `request` issues owned by the receiver. Unaccepted ideas start in organisation Discussions, and one private organisation Project shows the queue. An issue is worked only once a maintainer labels it `accepted`. The conventions are in [Public issue intake](../docs/WORKFLOW.md#public-issue-intake), and per-repository adoption steps are in the [consumer adoption guide](../docs/consumer-adoption.md).

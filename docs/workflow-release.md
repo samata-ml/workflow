@@ -6,11 +6,11 @@ dispatches it and approves it.
 
 ## Release assets
 
-| Asset                                  | Content                                                                                         |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `workflow-bundle.tar.gz`               | Every `global-skills/<name>/` with a `SKILL.md`, the scout subagent and `bundle-manifest.json`. |
-| `workflow-bundle.tar.gz.sigstore.json` | The GitHub artifact attestation of the tarball, a Sigstore bundle.                              |
-| `release-manifest.json`                | The repository, commit, tarball SHA-256, asset names and the signer identity and issuer.        |
+| Asset                                  | Content                                                                                                        |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `workflow-bundle.tar.gz`               | Every `global-skills/<name>/` with a `SKILL.md`, the scout subagent, the installer and `bundle-manifest.json`. |
+| `workflow-bundle.tar.gz.sigstore.json` | The GitHub artifact attestation of the tarball, a Sigstore bundle.                                             |
+| `release-manifest.json`                | The repository, commit, tarball SHA-256, asset names and the signer identity and issuer.                       |
 
 `templates/public-release/build_bundle.py` builds the tarball and `release-manifest.json`. Two
 builds of one commit are byte-identical. It runs `scan_root.py` over the bundle set and refuses to

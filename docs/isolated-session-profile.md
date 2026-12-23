@@ -49,4 +49,4 @@ How each client locates skills, through a home override or its own configuration
 
 ## After the clone-local install
 
-The clone-local bundle install, once published, replaces `scripts/dev/profile-skills.py`. The profile directory then needs no links from this recipe.
+Adopting repositories use the [clone-local workflow install](consumer-adoption.md#clone-local-workflow-install): `install_workflow.py` builds the profile in the clone's `.workflow/profile/`, and `session` sets `HOME` to it. This hub keeps `scripts/dev/profile-skills.py`, because its sessions use the skills of the clone they work in.
