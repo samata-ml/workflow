@@ -1,6 +1,6 @@
 # Dev Container migration
 
-**Status:** ready | **Updated:** 2026-12-23T10:39:36Z
+**Status:** ready | **Updated:** 2026-12-23T11:24:35Z
 **Authors:** Codex (GPT-6), Codex (gpt-6.2-sol), Claude Code (Claude Sonnet 5.5), Claude Code (claude-opus-5-5) | **Created:** 2026-11-28T15:22:43Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-23T10:39:36Z | **Verification:** approved
 **Verified hash:** sha256:c8ac46f86451bd3e9aa9f598ac77e1e92d6763d7cf5079e97b5061fae0ca0739
@@ -229,7 +229,7 @@ Run these additional fixtures before closing the respective tracks.
 
 ## Escalations
 
-None.
+- [ ] **E1 (T1):** T1 acceptance requires clean native linux/amd64 and linux/arm64 image builds with recorded docker info; this session has no Docker (command -v docker finds nothing; host is arm64 macOS in a sandbox). The lock needs real Debian snapshot apt versions and artifact checksums that can only be resolved by building. Every later task (T2-T7) depends on T1 or on Docker fixtures. **Decision needed:** Should a maintainer run T1-T7 on a host with Docker 28+ (native amd64 and arm64), or should the plan be revised to permit hermetic-only acceptance for this session with fixtures deferred to the maintainer? **Evidence:** Checked: command -v docker returned not found; uname -m is arm64. plans:review check --require-ready passed. No files changed; nothing implemented.
 
 ## Review fixes
 
