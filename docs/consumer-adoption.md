@@ -66,6 +66,31 @@ After this feature is independently verified and integrated, the maintainer depl
 
 The exact pinned maintainer command and independent-verifier sequence are in [the maintainer workflow](WORKFLOW.md#maintainer-authorised-standalone-fixes). Existing consumers and plans without standalone-fix records need no migration. Deploying or using the candidate in a real consumer is separate from implementing it here; do not change linked skills or a consumer checkout early.
 
+## Public issue intake adoption
+
+Each public repository adopts [public issue intake](WORKFLOW.md#public-issue-intake) at its own migration, as a separate owner-approved change. The prerequisites are the [community health templates](../specification/plans/community-health-templates.md) and the [governance repository pin](../specification/plans/governance-repository-bootstrap.md), cited by path only. Record one row per repository before its migration:
+
+| Repository           | Owner       | Phase | Versioned pin                                         | Verification                                                      | Contributor instructions                                    |
+| -------------------- | ----------- | ----- | ----------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------- |
+| `samata-ml/workflow` | `samata-ml` | 1     | the published workflow release tag and commit         | `bun run verify`, `bun run release:scan`, `bun run github:verify` | contribution guide and issue forms from the community files |
+| `samata-ml/web-ml`   | `samata-ml` | 1     | the workflow release tag and commit it installs       | its `verify` script and the pull request checks                   | the same community files, with its own scope statement      |
+| `samata-ml/app`      | `samata-ml` | 2     | the workflow release tag and governance pin it adopts | its `verify` script and the pull request checks                   | the same community files, with its own scope statement      |
+| datasets repository  | `samata-ml` | 2     | the workflow release tag and governance pin it adopts | its metadata validator and the pull request checks                | the same community files, with its own scope statement      |
+
+Then the maintainer completes these steps in order for that repository. The agent applies no setting and posts nothing.
+
+1. Create the labels from _Labels and keys_ and the `V1` and `post-V1` milestones.
+2. Enable organisation Discussions with an `Ideas` category, and record the source repository chosen in `specification/HUMAN.md`.
+3. Create the private organisation Project with the fields `Kind`, `Owner` and `Release`.
+4. Write the migration ledger in the legacy private checkout, never in a public repository. Its schema, checker and a synthetic fixture are `templates/public-release/migration_ledger.py` and `templates/public-release/fixtures/migration/`.
+5. Run `python3 templates/public-release/migration_ledger.py check <ledger> --root <owner>/<repo>=<checkout> [--root ...]` there, with one `--root` for each source repository the ledger cites.
+6. Approve each public text (title and body) for disclosure.
+7. Capture existing issues with `gh issue list --repo <owner>/<repo> --state all --limit 10000 --json number,url,body` for each owning repository (without `--limit`, `gh` returns only the 30 most recent issues and an older keyed issue would be missed), concatenate the outputs into one JSON array, and run `python3 templates/public-release/migration_ledger.py plan <ledger> --existing <issues.json>`.
+8. Create the issues by hand until [work-item-commands.md](../specification/plans/work-item-commands.md) lands, following `create` lines and reusing `reuse` lines.
+9. Record each new URL in its ledger record.
+10. Add the pointer sentences to `BACKLOG.md` and `HUMAN.md` as [Frozen files and the migration switch](WORKFLOW.md#public-issue-intake) quotes them.
+11. Run `check` again.
+
 ## Script verification adoption
 
 Adopt after the hub standard and matching tools are independently closed and published at one immutable revision. Each repository owner reviews a separate change, records the previous and new hub pins, governance pin where applicable, applicable requirement IDs and local exceptions, exact public successor issue or PR and revision, plan status and progress, local full check, CI run link and rollback. Invalidate a `ready` approval before normative changes and obtain fresh independent review; started or closed work follows the applicable re-review or a new owning issue. Roll back the adoption commit or pin and rerun the former full gate. The examples in `templates/script-verification/` are synthetic and do not approve adoption.

@@ -835,6 +835,52 @@ class RequestArchiveTests(unittest.TestCase):
             "Out of current scope",
         )
 
+    POINTER = (
+        "This backlog is frozen. Deferred work is tracked in [issues labelled deferred]"
+        "(https://github.com/<owner>/<repo>/issues?q=label%3Adeferred).\n"
+    )
+
+    def frozen_backlog(self, items):
+        marker = "<!-- backlog-format: 1 -->\n"
+        text = backlog.render_backlog(items).decode().replace(marker, marker + "\n" + self.POINTER)
+        self.write(self.root / backlog.BACKLOG, text)
+        self.commit("frozen backlog")
+        return (self.root / backlog.BACKLOG).read_bytes()
+
+    def test_frozen_backlog_refuses_new_or_changed_deferrals_only(self):
+        self.write(self.request, self.inventory(self.request))
+        original_request = self.request.read_bytes()
+        # A new key would add a row.
+        frozen = self.frozen_backlog({})
+        self.assertIn("label%3Adeferred", frozen.decode())
+        with self.assertRaisesRegex(
+            ValueError, "Backlog is frozen; record deferred work as an issue"
+        ):
+            self.apply()
+        self.assertEqual((self.root / backlog.BACKLOG).read_bytes(), frozen)
+        self.assertEqual(self.request.read_bytes(), original_request)
+        # The same key with a changed source set would rewrite the row.
+        existing = backlog.Item("other-encoding", "UTF-16 (Deferred)", ("tests.py",), None)
+        frozen = self.frozen_backlog({"other-encoding": existing})
+        with self.assertRaisesRegex(ValueError, "Backlog is frozen"):
+            self.apply()
+        self.assertEqual((self.root / backlog.BACKLOG).read_bytes(), frozen)
+        self.assertEqual(self.request.read_bytes(), original_request)
+
+    def test_frozen_backlog_lets_a_closure_with_present_deferrals_pass(self):
+        self.write(self.request, self.inventory(self.request))
+        present = backlog.Item(
+            "other-encoding",
+            "UTF-16 (Deferred)",
+            ("workflow:request/2026-01-01-csv#Q2",),
+            None,
+        )
+        frozen = self.frozen_backlog({"other-encoding": present})
+        changes = self.apply()
+        self.assertTrue(changes)
+        self.assertEqual((self.root / backlog.BACKLOG).read_bytes(), frozen)
+        self.assertTrue((self.requests / "archive" / self.request.name).is_file())
+
     def test_withdrawal_attestation_and_reconciliation(self):
         self.write(self.root / "package.json", '{"name":"fixture"}')
         commit = self.git("rev-parse", "HEAD").strip()

@@ -1,0 +1,126 @@
+{
+	"format": 1,
+	"private_repositories": ["example-org/legacy-hub"],
+	"records": [
+		{
+			"source_key": "legacy/shared-key",
+			"owner": "example-org/other-repo",
+			"kind": "backlog",
+			"disposition": "issue",
+			"private": false,
+			"key": "shared-key",
+			"public_title": "Support a second input format",
+			"public_body": "Support a second input format.\n\nKey: shared-key",
+			"url": null,
+			"private_sources": ["example-org/legacy-hub:specification/plans/BACKLOG.md#shared-key"],
+			"protected": ["example-org/legacy-hub:specification/plans/BACKLOG.md#shared-key"]
+		},
+		{
+			"source_key": "public/shared-key",
+			"owner": "example-org/public-repo",
+			"kind": "backlog",
+			"disposition": "issue",
+			"private": false,
+			"key": "shared-key",
+			"public_title": "Accept a second configuration file",
+			"public_body": "Accept a second configuration file.\n\nKey: shared-key",
+			"url": null,
+			"private_sources": [
+				"example-org/public-repo:specification/plans/BACKLOG.md#shared-key"
+			],
+			"protected": ["example-org/public-repo:specification/plans/BACKLOG.md#shared-key"]
+		},
+		{
+			"source_key": "legacy/action-public",
+			"owner": "example-org/public-repo",
+			"kind": "action",
+			"disposition": "issue",
+			"private": false,
+			"key": "publish-release-notes",
+			"public_title": "Publish the release notes draft",
+			"public_body": "Review and publish the release notes draft.\n\nKey: publish-release-notes",
+			"url": null,
+			"private_sources": ["example-org/legacy-hub:specification/HUMAN.md"],
+			"protected": []
+		},
+		{
+			"source_key": "legacy/action-private",
+			"owner": "example-org/legacy-hub",
+			"kind": "action",
+			"disposition": "private retention",
+			"private": true,
+			"url": null,
+			"private_sources": ["example-org/legacy-hub:specification/HUMAN.md"],
+			"protected": []
+		},
+		{
+			"source_key": "legacy/todo-idea",
+			"owner": "example-org/public-repo",
+			"kind": "list-item",
+			"disposition": "discussion",
+			"private": false,
+			"public_title": "Try a dark theme for the report viewer",
+			"public_body": "An unaccepted idea: a dark theme for the report viewer.",
+			"url": null,
+			"private_sources": ["example-org/legacy-hub:TODO.md"],
+			"protected": []
+		},
+		{
+			"source_key": "legacy/carried-plan",
+			"owner": "example-org/public-repo",
+			"kind": "plan",
+			"disposition": "transferred",
+			"private": false,
+			"target": {
+				"repository": "example-org/public-repo",
+				"path": "specification/plans/carried-plan.md"
+			},
+			"url": null,
+			"private_sources": [],
+			"protected": [
+				"example-org/public-repo:specification/plans/carried-plan.md#carried-plan"
+			]
+		},
+		{
+			"source_key": "legacy/legacy-consumer-plan",
+			"owner": "example-org/legacy-hub",
+			"kind": "plan",
+			"disposition": "private retention",
+			"private": true,
+			"url": null,
+			"private_sources": ["example-org/legacy-hub:specification/plans/legacy-consumer.md"],
+			"protected": [
+				"example-org/legacy-hub:specification/plans/legacy-consumer.md#legacy-consumer-plan",
+				"example-org/legacy-hub:specification/HUMAN.md#rehearsal-done"
+			]
+		},
+		{
+			"source_key": "legacy/receiver-request",
+			"owner": "example-org/public-repo",
+			"kind": "request",
+			"disposition": "issue",
+			"private": false,
+			"key": "receiver-capability",
+			"public_title": "Expose the capability the legacy consumer needs",
+			"public_body": "Expose the capability described below.\n\nKey: receiver-capability",
+			"url": null,
+			"private_sources": [
+				"example-org/legacy-hub:specification/plans/legacy-consumer.md#legacy-consumer-plan"
+			],
+			"protected": []
+		},
+		{
+			"source_key": "legacy/deferred-request",
+			"owner": "example-org/public-repo",
+			"kind": "request",
+			"disposition": "deferred",
+			"private": false,
+			"deferred_to": "public/shared-key",
+			"url": null,
+			"private_sources": [
+				"example-org/public-repo:specification/requests/receipts/example.md#decision"
+			],
+			"protected": []
+		}
+	]
+}

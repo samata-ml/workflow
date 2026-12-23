@@ -1,0 +1,17 @@
+[
+	{
+		"number": 12,
+		"url": "https://github.com/example-org/public-repo/issues/12",
+		"body": "Accept a second configuration file.\n\nKey: shared-key"
+	},
+	{
+		"number": 41,
+		"url": "https://github.com/example-org/public-repo/issues/41",
+		"body": "Expose the capability described below.\n\nKey: receiver-capability"
+	},
+	{
+		"number": 7,
+		"url": "https://github.com/example-org/elsewhere/issues/7",
+		"body": "Another repository.\n\nKey: publish-release-notes"
+	}
+]
