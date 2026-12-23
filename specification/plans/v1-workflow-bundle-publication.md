@@ -1,9 +1,9 @@
 # V1 workflow bundle and container publication handoff
 
-**Status:** ready-for-review | **Updated:** 2026-12-23T20:38:11Z
+**Status:** ready | **Updated:** 2026-12-23T20:41:36Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
-**Verified hash:** —
+**Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-23T20:41:36Z | **Verification:** approved
+**Verified hash:** sha256:ba1c5f1bcb111d5f1443e03368f8313174bcbfa35b031df9f1b279c0a70533a9
 **Implementation verified by:** — | **Implementation verified:** —
 
 **History:** [history/v1-workflow-bundle-publication.md](history/v1-workflow-bundle-publication.md)
