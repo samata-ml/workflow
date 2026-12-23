@@ -219,6 +219,58 @@ class ScanRootTests(unittest.TestCase):
         (self.root / "link.md").symlink_to("missing.md")
         self.assertEqual(self.scan(), [])
 
+    def git_init(self, directory: Path) -> None:
+        subprocess.run(
+            ["git", "init", "--quiet", "--template=", str(directory)],
+            capture_output=True,
+            check=True,
+        )
+
+    def ignored_log_layout(self) -> None:
+        self.write(".gitignore", "/.agent-workflow/\nnode_modules/\n")
+        self.write("tracked.txt", "clean\n")
+        self.write(".agent-workflow/verification/run.log", f"cwd {FAKE_HOME}/project\n")
+        self.write("node_modules/pkg/index.js", f"// {FAKE_HOME}/cache\n")
+
+    def test_ignored_files_are_not_scanned_in_a_git_work_tree(self):
+        self.ignored_log_layout()
+        self.git_init(self.root)
+        subprocess.run(
+            ["git", "-C", str(self.root), "add", "--", ".gitignore", "tracked.txt"],
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(self.scan(), [])
+        self.write("tracked.txt", f"cwd {FAKE_HOME}/project\n")
+        self.only("private-path", "tracked.txt", 1)
+
+    def test_ignored_files_are_scanned_when_the_root_is_not_a_git_work_tree(self):
+        self.ignored_log_layout()
+        findings = [(f.path, f.line, f.scan) for f in self.scan()]
+        self.assertEqual(
+            findings,
+            [
+                (".agent-workflow/verification/run.log", 1, "private-path"),
+                ("node_modules/pkg/index.js", 1, "private-path"),
+            ],
+        )
+
+    def test_a_root_below_the_top_of_a_work_tree_is_walked_whole(self):
+        self.ignored_log_layout()
+        self.git_init(self.root.parent)
+        (self.root.parent / ".gitignore").write_text("/root/\n", encoding="utf-8")
+        self.assertEqual(len(self.scan()), 2)
+
+    def test_untracked_files_that_are_not_ignored_are_scanned_in_a_git_work_tree(self):
+        self.ignored_log_layout()
+        self.write("docs/new.md", f"See {FAKE_HOME}/notes\n")
+        self.write("docs/link.md", "[Missing](gone.md)\n")
+        self.git_init(self.root)
+        findings = [(f.path, f.line, f.scan) for f in self.scan()]
+        self.assertEqual(
+            findings, [("docs/link.md", 1, "broken-link"), ("docs/new.md", 1, "private-path")]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
