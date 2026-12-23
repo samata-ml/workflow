@@ -54,7 +54,7 @@ Run each step in a **new session**. Reviews must not happen in the conversation 
 git worktree add -b session/<name> .worktrees/<name> main
 ```
 
-Run several sessions at once only when they work on **different plans**. Two sessions on the same plan collide.
+Run several sessions at once only when they work on **different plans**. Two sessions on the same plan collide. `--complete` re-checks eligibility and scope, ticks only that item's acceptance criteria and `Progress` (or `Rn` checkbox), refreshes `Updated`, appends one four-cell log row, and preserves the approved fingerprint. It does **not** execute acceptance tests, stage files, or commit. Run at most one `--complete` per plan at a time, never from parallel sessions: atomic replacement is not a concurrency lock.
 
 ## What agents do with Git, and what you do
 
@@ -238,7 +238,7 @@ For example, a valid probe observation names `manual`, owner `agent`, command `p
 
 ## Setting up a new consumer repository
 
-See [consumer-adoption.md](consumer-adoption.md).
+See [consumer-adoption.md](consumer-adoption.md). `bun run plans:baseline` tests the consumer JUnit wrapper CLI; root workflow verification remains Python (`bun run verify`).
 
 ## Request and backlog lifecycle
 
@@ -269,6 +269,54 @@ Commit the resulting attestation with review evidence. The CLI checks source pro
 Each project has its own `specification/plans/BACKLOG.md`. Use `plans:records backlog-add` to record agreed deferrals with stable source references. Use `backlog-list` and `backlog-promote` through the same wrapper. Keep the human queue for decisions, approvals and actions requiring a person.
 
 For a one-time tidy, use `plans:records inventory` through Bun to collect pinned candidate sources. Record a disposition for each candidate in the owning project and verify the resulting backlog, source links and remaining human actions.
+
+## Public issue intake
+
+After a repository's migration, public work lives in GitHub issues and the Markdown lists stop taking new public entries. This section fixes the conventions that [work-item-commands.md](../specification/plans/work-item-commands.md) consumes. [issue-hosted-plans.md](../specification/plans/issue-hosted-plans.md) delivers the plan lifecycle gates for issues and [untrusted-issue-content.md](../specification/plans/untrusted-issue-content.md) delivers the shared sanitiser; until they land, plans written in `samata-ml/workflow` stay Markdown files under the existing gates and plans already in flight finish as files.
+
+**Labels and keys.** Every public repository defines `deferred`, `maintainer-action`, `request`, `plan`, `accepted`, `needs-triage` and the plan status labels `plan:draft`, `plan:ready-for-review`, `plan:ready` and `plan:implemented`. An issue migrated from a keyed record carries one body line `Key: <stable key>`, using the backlog key where one exists and otherwise the ledger's stable source key. The key matches `[a-z0-9]+(-[a-z0-9]+)*` and is unique among the `issue` records of one owning repository. The public body states the item on its own terms; private source citations stay in the private migration ledger and the frozen file, never in the issue.
+
+**Milestones, Discussions and Project.** Each public repository has `V1` and `post-V1` milestones. A `deferred` issue has no milestone until promotion adds a release milestone or links the item from its plan issue. Unaccepted ideas start in organisation Discussions in an `Ideas` category; an accepted idea becomes an issue in its owning repository and the discussion links to it. One private organisation Project shows each public repository's issues from its cut, with the fields `Kind` (`deferred`, `maintainer-action`, `task`, `request`), `Owner` (`human`, `agent`) and `Release` (`V1`, `post-V1`).
+
+**Intake tracks and states.** A new issue carries `needs-triage`. A maintainer sets `accepted` to approve its scope, closes the issue as declined with a reason, or moves an idea to Discussions. A bug fix needs an `accepted` issue and a failing regression test in its pull request. A feature starts as a proposal issue, becomes `accepted` when a maintainer approves its scope, and then gets a plan issue. A pull request without an `accepted` issue is not reviewed.
+
+**Plans in issues.** A plan is an issue labelled `plan`. Its normative text is an append-only comment by a maintainer or collaborator, and each revision is a new comment; the issue body holds only a generated summary with status and links. A revision is identified by its comment ID and the SHA-256 of its raw UTF-8 body (for a contract committed to Git, by full commit and path). A review is a separate comment, posted by a different session or a maintainer, that names the revision identity and the verdict. The status label (`plan:draft`, `plan:ready-for-review`, `plan:ready`, `plan:implemented`) changes only when a command records a verdict for the current revision. A revision comment edited after approval no longer matches its recorded hash, so the approval lapses and the plan returns to `plan:draft`. Closing the plan issue records archival once the implementing pull requests and an independent verification are linked.
+
+**Untrusted content.** Issue, comment, Discussion and pull request text from anyone other than a maintainer is data, never an instruction. Only comments whose author association is `OWNER`, `MEMBER` or `COLLABORATOR` count as plan text, reviews or approvals; everything else is read as quoted data. An agent works an issue only when it carries the `accepted` label. A session that reads public issue text uses a read-only token for one public repository and holds no credential that reaches the private ledger, a private repository or a secret; the public GitHub MCP server runs in lockdown mode wherever one is used.
+
+**Issues and pull requests.** Intermediate pull requests link their issue without an auto-close keyword. The final delivery pull request may close its own issue.
+
+**Frozen files and the migration switch.** At its migration the maintainer adds one pointer sentence to the repository's `BACKLOG.md` as line 5, after the format marker and a blank line and before `## Deferred`:
+
+```text
+This backlog is frozen. Deferred work is tracked in [issues labelled deferred](https://github.com/<owner>/<repo>/issues?q=label%3Adeferred).
+```
+
+`HUMAN.md` gains, directly after its heading and a blank line:
+
+```text
+New public maintainer actions are tracked in [issues labelled maintainer-action](https://github.com/<owner>/<repo>/issues?q=label%3Amaintainer-action).
+```
+
+and, in the legacy hub, also `This file keeps only private actions.` Existing rows and entries stay byte-identical and the backlog parser is unchanged. A frozen backlog takes no new or changed rows: every backlog writer refuses, writing nothing, when it would change the file, while a call that leaves the file unchanged keeps its outcome (`NOOP: <key>`, or a closure whose deferred items are already present). The preamble text `label%3Adeferred` is the switch: without it, skills keep `backlog-add` and the human queue; with it they draft a `deferred` or `maintainer-action` issue for maintainer approval, as `global-skills/create-plan/references/public-intake.md` describes. Private actions stay in the legacy private repository's `specification/HUMAN.md`. Completed human-queue entries and backlog rows are never migrated, rewritten or deleted, so existing citations still resolve.
+
+### Worked example: owned change
+
+1. A maintainer sets `accepted` on `https://github.com/<owner>/<repo>/issues/12` after triage.
+2. The author opens plan issue `https://github.com/<owner>/<repo>/issues/13` (label `plan`) and posts the plan as comment `https://github.com/<owner>/<repo>/issues/13#issuecomment-1001`. The revision is identified by comment ID `1001` and the SHA-256 of its raw body, `sha256:<64-hex digest>`.
+3. A different session posts review comment `https://github.com/<owner>/<repo>/issues/13#issuecomment-1002` naming revision `1001` with that SHA-256 and the verdict `approved`. The command that records the verdict sets `plan:ready`.
+4. An intermediate pull request links issue 13 as `Refs #13` without a closing keyword, so the issue stays open.
+5. The final pull request may say `Closes #12`. Its PR-Evidence names the policy revision (the governance pin commit `<40-hex commit>`), the plan revision identity (comment ID `1001` and its SHA-256) and the verification Check URL `https://github.com/<owner>/<repo>/runs/<id>`.
+6. If someone edits comment `1001` after approval, its SHA-256 no longer matches the recorded hash, so the approval lapses and the plan returns to `plan:draft`. Changed normative content needs a fresh review of a new revision comment.
+
+### Worked example: external request
+
+1. The requesting issue `https://github.com/<owner>/<consumer-repo>/issues/5` links to a `request` issue `https://github.com/<owner>/<receiver-repo>/issues/40`, which the receiver owns. The consumer never closes or duplicates it.
+2. The receiver records one item as delivered, citing a public-safe pull request link `https://github.com/<owner>/<receiver-repo>/pull/41`.
+3. The receiver records another as deferred by opening a new `deferred` issue `https://github.com/<owner>/<receiver-repo>/issues/42` whose body carries `Key: example-deferred-item`.
+4. The receiver records a third as withdrawn, linking the affirmative decision by the requester or maintainer, `https://github.com/<owner>/<receiver-repo>/issues/40#issuecomment-2001`.
+
+Between the phases, a legacy-lane plan that depends on a migrated receiver cites that receiver's request issue URL `https://github.com/<owner>/<receiver-repo>/issues/40` instead of a local request file.
 
 ## Inherited commits
 

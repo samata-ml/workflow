@@ -15,9 +15,9 @@ Turn a requested change or `stub` into a durable, implementation-ready contract 
 
 ## Boundaries
 
-- `specification/plans/BACKLOG.md` lists deferred obligations. A planning session can promote an item with `bun run plans:records backlog-promote --key <key> --plan <plan-path>` after the indexed plan explicitly takes responsibility. Keep actionable maintainer decisions in the project's `HUMAN.md`.
+- `specification/plans/BACKLOG.md` lists deferred obligations. A planning session can promote an item with `bun run plans:records backlog-promote --key <key> --plan <plan-path>` after the indexed plan explicitly takes responsibility. Keep actionable maintainer decisions in the project's `HUMAN.md`. A backlog whose preamble contains `label%3Adeferred` is frozen: follow [public-intake.md](references/public-intake.md).
 
-- **Planning only:** inspect and write plans, `specification/plans/README.md`, and `specification/HUMAN.md` (when repository rules use it). Handle requests only as authorised by the repository boundary and the workflows below. Never modify product source code (`src/`, `css/`, `tests/`).
+- **Planning only:** inspect and write plans, `specification/plans/README.md`, and `specification/HUMAN.md` (when repository rules use it; a frozen backlog routes per [public-intake.md](references/public-intake.md)). Handle requests only as authorised by the repository boundary and the workflows below. Never modify product source code (`src/`, `css/`, `tests/`).
 - **Repository boundary:** Obey the `## Repository boundary` section of root `AGENTS.md`. In a consumer repository, never plan computation the boundary assigns upstream: write one upstream request instead (see step 3a) and plan only the consumer's integration, marking it blocked on the request. In a library repository, phrase every requirement as a general capability; consumer-specific vocabulary, defaults or UI assumptions are a blocking question.
 - **Mandatory `codebase-scout` delegation:** Do **not** run direct `Read`, `Grep`, or `Glob` sweeps across the implementation source tree (`src/`, `test/`, `tests/`) from the primary planning session. Always spawn `codebase-scout` first to gather exact file paths, line numbers, exported TypeScript types, Lit element signatures, Web Worker contracts, and Zig/WASM exports. Beyond step 1, the primary planner reads only `./specification/` overview/index documents and targeted specification files. It may `Read` up to three files at known paths.
 - **Template fidelity:** Use [assets/plan-template.md](assets/plan-template.md). Preserve its headings, metadata lines, and task fields. Its log, review history and change log live in `history/<slug>.md` ([assets/plan-history-template.md](assets/plan-history-template.md)); write both files and stage both.
@@ -67,12 +67,7 @@ Read [references/delegated-phase.md](references/delegated-phase.md) only when th
 
 ## Status transitions
 
-- `stub`: initial scope note; expanded into `draft` by `/create-plan`.
-- `draft`: newly authored, has open blocking questions, or returned from `/verify-plan` with changes requested.
-- `ready-for-review`: zero blocking questions remain; submitted for adversarial `/verify-plan` audit.
-- `ready`: independently verified and fingerprinted by `/verify-plan`.
-- `implemented`: executed and verified by `/implement`; awaiting `/verify-implementation`.
-- `archived`: audited and closed by `/verify-implementation`.
+Statuses and their transitions are described in [the plan lifecycle](../../docs/WORKFLOW.md#the-plan-lifecycle).
 
 ## Quality standard
 

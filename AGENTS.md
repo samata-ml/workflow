@@ -48,9 +48,9 @@ New reviews use a link-target-neutral v2 fingerprint; existing stamps remain val
 
 Use `bun run plans:task <plan> --verify <ID>` for the recorded repository verification and pass `--use-verification` to completion. Include other acceptance evidence with `--evidence`.
 
-Use the Bun wrappers instead of direct Python commands. Before staging a task or review fix, run `bun run plans:task <plan> --check-scope --task <ID>`; after verification passes, complete it via `bun run plans:task <plan> --complete <ID> --agent '<Agent>' --model '<actual model>' --evidence '<summary>'` rather than hand-editing task/R progress, checkboxes or log rows. `bun run plans:baseline` tests the consumer JUnit wrapper CLI; root workflow verification remains Python (`bun run verify`). Sessions take their skills from this clone through the isolated session profile (`docs/isolated-session-profile.md`), so edits to `global-skills/` affect your own sessions immediately.
+Use the Bun wrappers instead of direct Python commands. Before staging a task or review fix, run `bun run plans:task <plan> --check-scope --task <ID>`; after verification passes, complete it via `bun run plans:task <plan> --complete <ID> --agent '<Agent>' --model '<actual model>' --evidence '<summary>'` rather than hand-editing task/R progress, checkboxes or log rows. Sessions take their skills from this clone through the isolated session profile (`docs/isolated-session-profile.md`), so edits to `global-skills/` affect your own sessions immediately.
 
-Archive requests through independent closure and `bun run plans:records reconcile`. Keep agreed deferred work in `specification/plans/BACKLOG.md` and human actions in the project human queue.
+Archive requests through independent closure and `bun run plans:records reconcile`. Keep agreed deferred work in `specification/plans/BACKLOG.md` and human actions in the project human queue, unless a frozen backlog redirects them to issue drafts (`global-skills/create-plan/references/public-intake.md`).
 
 ## Shell and permissions
 
