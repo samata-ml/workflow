@@ -68,7 +68,7 @@ The exact pinned maintainer command and independent-verifier sequence are in [th
 
 ## Public issue intake adoption
 
-Each public repository adopts [public issue intake](WORKFLOW.md#public-issue-intake) at its own migration, as a separate owner-approved change. The prerequisites are the [community health templates](../specification/plans/community-health-templates.md) and the [governance repository pin](../specification/plans/governance-repository-bootstrap.md), cited by path only. Record one row per repository before its migration:
+Each public repository adopts [public issue intake](WORKFLOW.md#public-issue-intake) at its own migration, as a separate owner-approved change. The prerequisites are the [community health templates](../specification/plans/archive/community-health-templates.md) and the [governance repository pin](../specification/plans/governance-repository-bootstrap.md), cited by path only. Record one row per repository before its migration:
 
 | Repository           | Owner       | Phase | Versioned pin                                         | Verification                                                      | Contributor instructions                                    |
 | -------------------- | ----------- | ----- | ----------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -100,3 +100,20 @@ For the library profile, review CLI forwarding and exits, native/toolchain cache
 The root receipt enforces the manifest root list only. For each external check record its ID, owner, exact command or procedure, Git revision, input and artefact identity, scope, mode, outcome and durable log or run link. Implementers withhold completion for missing, stale, failed or wrong-mode evidence. Independent auditors verify those observations and reject acceptance or closure with review fixes when they are inadequate. Nonempty prose is not machine-authenticated evidence.
 
 V1 owns the reusable CI workflow and the container owns tool provisioning. The owning CI review pins immutable actions and inputs, runs read-only fork checks without secrets or local sibling dependencies, and retains exact commit, check IDs, argv, scope/mode, tool and artefact digests, result and run link. Publishing, workflow activation and consumer approval remain separate owner decisions.
+
+## Community files
+
+Each public repository vendors the community file set from `templates/community/`, fills every `{{UPPER_SNAKE}}` placeholder and checks the result with `python3 templates/community/check_community.py <root> --adopted`. The organisation defaults under `org-defaults/` go to the `samata-ml/.github` repository once the maintainer creates it.
+
+| File                                             | Owner           | Delivery                                              |
+| ------------------------------------------------ | --------------- | ----------------------------------------------------- |
+| `CONTRIBUTING.md`                                | each repository | Vendored                                              |
+| `FORKS.md`                                       | each repository | Vendored                                              |
+| `SECURITY.md`                                    | each repository | Vendored (an organisation default covers other cases) |
+| `CODE_OF_CONDUCT.md`                             | governance      | Vendored (an organisation default covers other cases) |
+| `.github/PULL_REQUEST_TEMPLATE.md`               | each repository | Vendored with that repository's check names           |
+| `.github/ISSUE_TEMPLATE/`                        | each repository | Vendored once the intake labels and Discussions exist |
+| `org-defaults/SECURITY.md`, `CODE_OF_CONDUCT.md` | governance      | Organisation default in `samata-ml/.github`           |
+| `org-defaults/profile/README.md`                 | hub             | Organisation default in `samata-ml/.github`           |
+
+The owner of a file is the repository whose maintainers fill and keep it: governance, hub, library, datasets or app.

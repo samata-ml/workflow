@@ -12,3 +12,9 @@ The `samata-ml/workflow` release distributes project source, documentation, conf
 Git, Bash, Bun, Node.js/npm, Python, dprint, Ruff and Zig are externally installed tools. The repository contains workflow and configuration for their use. Their executable files and installed dependencies are outside the source release.
 
 Keep the licence and attribution supplied by the upstream project with any third-party material added to the release. Review its terms before redistributing it.
+
+## Community files
+
+| Material                                                                                      | Licence                                                   | How it is used                                                                                                                                                |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contributor Covenant 2.1, <https://www.contributor-covenant.org/version/2/1/code_of_conduct/> | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | The text of `CODE_OF_CONDUCT.md` and its template copies, with only the enforcement contact changed. The Covenant's own Attribution section is kept verbatim. |
