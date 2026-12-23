@@ -13,3 +13,5 @@ Pull request and merge-evidence rules are in the [pull requests and merge eviden
 **Private work** stays in the legacy private lane: its plans, receipts and `specification/HUMAN.md`, which keeps only private actions after the cut. Private actions never move into a public repository.
 
 **After a repository's migration**, its `BACKLOG.md` is frozen and points to the label search, and its `HUMAN.md` takes no new public entries. Existing rows and entries stay in place so their citations still resolve. Until then, `plans:records backlog-add` and the human queue work as before.
+
+The per-repository checklist for moving to issue intake, with the ledger checker and its synthetic fixture, is in the [public issue intake adoption](../docs/consumer-adoption.md#public-issue-intake-adoption) section of the consumer adoption guide.

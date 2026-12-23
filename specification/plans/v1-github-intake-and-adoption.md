@@ -1,6 +1,6 @@
 # Public GitHub issue intake and sibling adoption
 
-**Status:** ready | **Updated:** 2026-12-23T12:00:41Z
+**Status:** ready | **Updated:** 2026-12-23T12:19:52Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
 **Verified by:** Claude Code (claude-opus-5-5) | **Verified:** 2026-12-23T10:44:54Z | **Verification:** approved
 **Verified hash:** sha256:ae4a5626e6b40763509d985a3f05956ed26dc647f47dc0917a240d9c8a5d6e5c
@@ -90,8 +90,8 @@ Review a change to an interface, principle, repository boundary or release proce
 
 ## Specification changes
 
-- [ ] `specification/README.md` distinguishes public and private work entry points, states the post-cut roles of the backlog, human queue, Discussions and Project, and links the adoption guide.
-- [ ] `specification/HUMAN.md` records the maintainer's disclosure and cut responsibilities, including creating the labels, milestones, organisation Discussions and Project.
+- [x] `specification/README.md` distinguishes public and private work entry points, states the post-cut roles of the backlog, human queue, Discussions and Project, and links the adoption guide.
+- [x] `specification/HUMAN.md` records the maintainer's disclosure and cut responsibilities, including creating the labels, milestones, organisation Discussions and Project.
 
 ## Implementation tasks
 
@@ -134,18 +134,18 @@ Review a change to an interface, principle, repository boundary or release proce
   6. Link the checklist from `specification/README.md`, and add one unchecked `specification/HUMAN.md` item for the maintainer's disclosure and cut responsibilities, including the labels, milestones, organisation Discussions, Project and migrating this repository's `codeowners-dir-star-nested-match` row.
   7. Script standards for `migration_ledger.py`: SCRIPT-01 (standard library only, run by the repository's pinned Python, no installs); SCRIPT-02 (the `check` and `plan` arguments, output lines and exit codes 0/1/2 are a contract, importable logic is separate from `main`, and tests exercise the real entry point for help, valid and invalid input); SCRIPT-07 (network-free and secret-free, with fixtures in temporary or checked-in synthetic locations). SCRIPT-03, 04, 05 and 06 are N/A: no scoped run, no shared artefact, no child process or long-running workflow, and no repeated check.
 - **Acceptance criteria:**
-  - [ ] `check` accepts the fixture, where every live item has one disposition and the completed entry has none. Separate cases fail on a missing disposition, two records for one source, `discussion` for a backlog item, `issue` for the private action (`private: true`), `private retention` for a record with `private: false`, `issue` for a plan, `discussion` for a request, a `deferred` request whose `deferred_to` names no `backlog` record of its owner, a `key` on a non-`issue` record, a record without `private`, a duplicate key among one owner's issue records (while the same key under two owners passes), an issue body without its `Key:` line, public text with a `repo@sha` citation, a home path or a private-repository link, an unresolved protected citation, an unqualified protected citation and a citation whose repository has no `--root`. Through the real command line, `--help` exits 0, the fixture exits 0, a failing ledger exits 1 with `FAIL` lines and a malformed `--root` or missing ledger exits 2.
-  - [ ] After the fixture `HUMAN.md` gains its pointer sentence, the completed entry is byte-identical and its protected citation, carried by the private retained plan record, still resolves.
-  - [ ] `plan` reuses a recorded URL, reuses the URL of an existing issue carrying the record's `Key:` line after an interrupted creation, ignores an issue with the same `Key:` line in another repository, and prints `create` once per remaining owner and key. The legacy-lane request yields one receiver `request` record, reused on retry, whose URL is the legacy citation.
-  - [ ] The adoption checklist names the owner, phase, versioned pin, verification and contributor instructions for each repository, and the `HUMAN.md` item exists.
+  - [x] `check` accepts the fixture, where every live item has one disposition and the completed entry has none. Separate cases fail on a missing disposition, two records for one source, `discussion` for a backlog item, `issue` for the private action (`private: true`), `private retention` for a record with `private: false`, `issue` for a plan, `discussion` for a request, a `deferred` request whose `deferred_to` names no `backlog` record of its owner, a `key` on a non-`issue` record, a record without `private`, a duplicate key among one owner's issue records (while the same key under two owners passes), an issue body without its `Key:` line, public text with a `repo@sha` citation, a home path or a private-repository link, an unresolved protected citation, an unqualified protected citation and a citation whose repository has no `--root`. Through the real command line, `--help` exits 0, the fixture exits 0, a failing ledger exits 1 with `FAIL` lines and a malformed `--root` or missing ledger exits 2.
+  - [x] After the fixture `HUMAN.md` gains its pointer sentence, the completed entry is byte-identical and its protected citation, carried by the private retained plan record, still resolves.
+  - [x] `plan` reuses a recorded URL, reuses the URL of an existing issue carrying the record's `Key:` line after an interrupted creation, ignores an issue with the same `Key:` line in another repository, and prints `create` once per remaining owner and key. The legacy-lane request yields one receiver `request` record, reused on retry, whose URL is the legacy citation.
+  - [x] The adoption checklist names the owner, phase, versioned pin, verification and contributor instructions for each repository, and the `HUMAN.md` item exists.
 - **Verification:** `bun run release:test`, `bun run release:scan`, `bun run plans:check`, `bun run verify`.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-23T12:19:52Z)
 
 ## Verification and definition of done
 
-- [ ] All task acceptance criteria are met, relevant registered commands pass, and evidence is recorded against the exact revision.
-- [ ] Specification changes match delivered behaviour. No unintended paths changed.
-- [ ] Reuse existing fixtures and add focused cases for the failure modes specified in the tasks. Browser accessibility is owned by the app.
+- [x] All task acceptance criteria are met, relevant registered commands pass, and evidence is recorded against the exact revision.
+- [x] Specification changes match delivered behaviour. No unintended paths changed.
+- [x] Reuse existing fixtures and add focused cases for the failure modes specified in the tasks. Browser accessibility is owned by the app.
 
 ## Risks and open questions
 
