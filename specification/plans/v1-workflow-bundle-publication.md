@@ -1,6 +1,6 @@
 # V1 workflow bundle and container publication handoff
 
-**Status:** ready | **Updated:** 2026-12-23T21:00:00Z
+**Status:** ready | **Updated:** 2026-12-23T21:19:36Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-23T20:41:36Z | **Verification:** approved
 **Verified hash:** sha256:ba1c5f1bcb111d5f1443e03368f8313174bcbfa35b031df9f1b279c0a70533a9
@@ -226,6 +226,7 @@ R3 needs checking only on the trusted tree, because R2 refuses any symlink chang
 ## Escalations
 
 - [x] **E1 (T1):** The plan requires scan_root.py over an export holding only the bundle set and fails the build on any finding, but the shipped skills have 17 relative links into docs/ (outside the bundle set), so no real reviewed commit can be built or published. **Decision needed:** How should the bundle handle skill links that leave the bundle set: A rewrite, before the scan, each link whose target is tracked in the commit to https://github.com/samata-ml/workflow/blob/<commit>/<path> (missing targets still fail); B ignore broken-link findings whose target is tracked in the commit (adopters get dead links); or C add the cited docs to the bundle set (they cascade into 11 further findings)? Recommended: A. It needs a plan revision and independent review. **Evidence:** python3 templates/public-release/build_bundle.py --source 8a1729e (and at 1be16a6 with the T1 work present) exits 1 with 17 broken-link findings, first global-skills/create-plan/SKILL.md:70 -> ../../docs/WORKFLOW.md. T1 files are committed in 8a1729e as specified, with release:test 69, github:test 148 and bun run verify passing on fixtures; all T1 acceptance criteria use fixtures and do not cover the real tree. T1 stays unchecked. **Resolution (2026-12-23):** the maintainer chose option A; the plan revision adds Bundled links (Technical decisions; Interfaces and behaviour), the real-tree build test and the release-docs record to T1, and keeps commit 8a1729e as T1's first commit.
+- [ ] **E2 (T2):** Client certification needs an interactive sign-in under a new profile, which an agent session must not perform (no credential copying); Codex is not on this PATH and the Antigravity launch command is not established. All other T2 criteria are implemented and tested. **Decision needed:** Will you run the two docs/isolated-session-profile.md Supported clients checks for Claude Code, Codex and Antigravity through session --role author and --role reviewer in a fixture adopter clone and give the version and result of each (recommended: yes; a client you cannot run or that fails is listed as unsupported)? **Evidence:** c4b32eb: bun run verify passed via --verify T2 and release:test ran 100 tests OK; the certification table in docs/consumer-adoption.md reads Not yet certified for all three clients; which codex and which agy found nothing; no client session was started.
 
 ## Review fixes
 
