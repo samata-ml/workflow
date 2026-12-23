@@ -1,8 +1,8 @@
 # Dev Container migration
 
-**Status:** ready-for-review | **Updated:** 2026-12-23T10:29:36Z
+**Status:** draft | **Updated:** 2026-12-23T10:32:34Z
 **Authors:** Codex (GPT-6), Codex (gpt-6.2-sol), Claude Code (Claude Sonnet 5.5), Claude Code (claude-opus-5-5) | **Created:** 2026-11-28T15:22:43Z
-**Verified by:** — | **Verified:** — | **Verification:** pending
+**Verified by:** — | **Verified:** — | **Verification:** changes-requested
 **Verified hash:** —
 **Implementation verified by:** — | **Implementation verified:** —
 
