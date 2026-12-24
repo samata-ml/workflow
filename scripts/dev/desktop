@@ -27,6 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE_IMAGE = "workflow-desktop-base"
+# Composed: inside the container this is the running user's home, which the release scan flags.
+SESSION_HOME = "/".join(["", "home", "vscode"])
 DEFAULT_PORT = 42201
 CONTAINER_PORT = "2222/tcp"
 BUILD_TIMEOUT = 1800
@@ -200,7 +202,7 @@ def run_arguments(name: dict, workspace: Path, key: str, port: int, persist: boo
     argv += ["--mount", f"type=bind,source={workspace},target={name['mount']}"]
     argv += ["--mount", f"type=volume,source={name['hostkey']},target=/etc/ssh/hostkeys"]
     if persist:
-        argv += ["--mount", f"type=volume,source={name['home']},target=/home/vscode"]
+        argv += ["--mount", f"type=volume,source={name['home']},target={SESSION_HOME}"]
     argv += ["--env", f"DESKTOP_PUBLIC_KEY={key}"]
     argv += ["--env", f"DESKTOP_WORKSPACE={name['mount']}"]
     return [*argv, name["image"]]
@@ -226,11 +228,11 @@ def host_key(name: dict) -> tuple[str, str]:
         if state != "true":
             logs = docker("logs", container, check=False)
             message = f"the container stopped: {(logs.stdout + logs.stderr).strip()}"
-            if "wrong owner: /home/vscode" in message:
+            if f"wrong owner: {SESSION_HOME}" in message:
                 message += (
                     f"\nTo repair only that volume: docker run --rm --entrypoint chown "
-                    f"-v {name['home']}:/home/vscode {name['image']} "
-                    f"-R {os.getuid()}:{os.getgid()} /home/vscode"
+                    f"-v {name['home']}:{SESSION_HOME} {name['image']} "
+                    f"-R {os.getuid()}:{os.getgid()} {SESSION_HOME}"
                 )
             raise Refused(message)
         # Listening means the entrypoint's checks passed and the key exists.

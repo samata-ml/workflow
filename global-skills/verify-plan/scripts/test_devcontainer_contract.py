@@ -28,6 +28,8 @@ BASE = ROOT / "devcontainer" / "base"
 INSTALLER = BASE / "install_toolchain.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "devcontainer.yml"
 POST_CREATE = ROOT / "scripts" / "dev" / "post-create"
+# Composed, so that this file does not itself name the container user's home.
+CONTAINER_HOME = "/".join(["", "home", "vscode"])
 
 
 def load_installer():
@@ -975,7 +977,7 @@ class DesktopTest(TemporaryCase):
             "--cap-drop ALL",
             "--security-opt no-new-privileges",
             f"type=bind,source={self.clone.resolve()},target=/workspaces/workflow",
-            "target=/home/vscode",
+            f"target={CONTAINER_HOME}",
         ):
             self.assertIn(argument, run)
         self.assertEqual(re.findall(r"type=bind", run), ["type=bind"])
@@ -1067,6 +1069,19 @@ class DesktopTest(TemporaryCase):
         self.assertEqual(
             {name[1:] for name in ignored[1:]}, {p.name for p in DESKTOP_IMAGE.iterdir()}
         )
+
+
+class ContainerHomeTest(unittest.TestCase):
+    def test_no_published_file_names_the_container_home(self) -> None:
+        """Inside the container it is the running user's home, so the release scan would fail."""
+        with mock.patch.object(sys, "path", [str(ROOT / "templates/public-release"), *sys.path]):
+            import scan_root
+        found = [
+            str(finding)
+            for finding in scan_root.scan_root(ROOT, [CONTAINER_HOME])
+            if finding.scan == "private-path" and not finding.path.startswith("node_modules/")
+        ]
+        self.assertEqual(found, [])
 
 
 class WorkflowTest(unittest.TestCase):

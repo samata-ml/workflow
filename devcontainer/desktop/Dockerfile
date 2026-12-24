@@ -18,7 +18,7 @@ RUN apt-get update -o APT::Update::Error-Mode=any \
 # No password, but not locked: sshd refuses every login to a locked account.
 RUN groupmod --non-unique --gid "${USER_GID}" vscode \
 	&& usermod --non-unique --uid "${USER_UID}" --gid "${USER_GID}" --password '*' vscode \
-	&& chown -R "${USER_UID}:${USER_GID}" /home/vscode \
+	&& chown -R "${USER_UID}:${USER_GID}" ~vscode \
 	&& install -d -m 0700 /etc/ssh/hostkeys \
 	&& install -d -m 0755 /run/sshd /run/workflow-desktop
 

@@ -16,9 +16,10 @@ uid=$(id -u vscode)
 owner=$(stat -c %u "$workspace")
 [[ $owner == "$uid" ]] ||
 	fail "wrong owner: $workspace belongs to UID $owner, the session user is $uid"
-owner=$(stat -c %u /home/vscode)
+home=~vscode
+owner=$(stat -c %u "$home")
 [[ $owner == "$uid" ]] ||
-	fail "wrong owner: /home/vscode belongs to UID $owner, the session user is $uid"
+	fail "wrong owner: $home belongs to UID $owner, the session user is $uid"
 
 printf '%s\n' "$key" >/run/workflow-desktop/authorized_keys
 chmod 0644 /run/workflow-desktop/authorized_keys

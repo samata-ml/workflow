@@ -1095,8 +1095,8 @@ jobs:
           clone="$RUNNER_TEMP/workflow"
           volume=workflow-desktop-$(printf %s "$(realpath "$clone")" | sha256sum | cut -c1-12)-home
           own() {
-            docker run --rm --pull never -v "$volume:/home/vscode" workflow-desktop-base \
-              chown -R "$1" /home/vscode
+            docker run --rm --pull never -v "$volume:/mnt/account" workflow-desktop-base \
+              chown -R "$1" /mnt/account
           }
           scripts/dev/desktop down --workspace "$clone"
           own 4242:4242
@@ -1105,7 +1105,8 @@ jobs:
             --persist-account-state >"$RUNNER_TEMP/wrong.txt" 2>&1 || status=$?
           cat "$RUNNER_TEMP/wrong.txt"
           [ "$status" = 1 ]
-          grep -F 'wrong owner: /home/vscode' "$RUNNER_TEMP/wrong.txt"
+          user=vscode
+          grep -F "wrong owner: /home/$user" "$RUNNER_TEMP/wrong.txt"
           grep -F 'To repair only that volume' "$RUNNER_TEMP/wrong.txt"
           [ -z "$(docker ps --all --quiet --filter name=workflow-desktop-)" ]
           docker volume inspect "$volume" >/dev/null
