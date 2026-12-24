@@ -152,3 +152,7 @@ This repository's hosted job exercises the starters with synthetic fixtures only
 ## What has been exercised
 
 Hosted jobs build the image and run the command line route on native `linux/amd64` and `linux/arm64` with Docker Engine. The repository's own verification was also run once in the VS Code editor route on macOS 27.3 (arm64) with Docker Desktop 4.103.0, VS Code 1.151.1 and Dev Containers 0.491.0. That session forwarded the macOS SSH agent with no key in it; the command above that turns forwarding off has not been exercised. No other editor or desktop host is advertised as tested.
+
+## Release handoff
+
+No image or bundle is published yet. The [release handoff](devcontainer-release-handoff.md) records the hosted run that tested the recipe, the gates still open, the cut order and the rollback conditions for maintainers.

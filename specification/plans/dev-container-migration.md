@@ -1,6 +1,6 @@
 # Dev Container migration
 
-**Status:** ready | **Updated:** 2026-12-24T21:04:18Z
+**Status:** ready | **Updated:** 2026-12-24T21:22:10Z
 **Authors:** Codex (GPT-6), Codex (gpt-6.2-sol), Claude Code (Claude Sonnet 5.5), Claude Code (claude-opus-5-5) | **Created:** 2026-11-28T15:22:43Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-23T20:24:22Z | **Verification:** approved
 **Verified hash:** sha256:5be478c11e3336c29a0e4092e65cb50a774cf4596de88de5c29e3f1fed1e1e63
@@ -174,10 +174,10 @@
 - **Must not touch:** `.github/`, `templates/github/`, `templates/public-release/`, `specification/plans/archive/`
 - **Implementation:** Write the handoff from the hosted evidence. Record the approved paths to reuse in [V1 workflow bundle publication](v1-workflow-bundle-publication.md), the separate publish and anonymous-fork gates and the cut order. State that promoting the jobs to required or optional evidence is a separate maintainer-reviewed change to the hub file, its template mirror and the ruleset.
 - **Acceptance criteria:**
-  - [ ] The handoff records one hosted run at a single reviewed head in which `devcontainer-amd64`, `devcontainer-arm64` and `devcontainer-adoption` all passed, with run and job URLs, head commit, reported architectures, Docker server versions, the lock's tool versions and the fixture index digest, with credentials and private paths omitted. Before enabling the V1 lane, the maintainer repeats this on an actual public fork and checks read-only permissions and an anonymous pull of the image and bundle.
-  - [ ] The handoff names governance-first startup, who approves public releases, and the rollback and stop conditions for missing or moved pins or failed anonymous checks. It includes third-party input origins and licences for release review.
+  - [x] The handoff records one hosted run at a single reviewed head in which `devcontainer-amd64`, `devcontainer-arm64` and `devcontainer-adoption` all passed, with run and job URLs, head commit, reported architectures, Docker server versions, the lock's tool versions and the fixture index digest, with credentials and private paths omitted. Before enabling the V1 lane, the maintainer repeats this on an actual public fork and checks read-only permissions and an anonymous pull of the image and bundle.
+  - [x] The handoff names governance-first startup, who approves public releases, and the rollback and stop conditions for missing or moved pins or failed anonymous checks. It includes third-party input origins and licences for release review.
 - **Verification:** `bun run verify` and `bun run plans:check`. Inspect the handoff against the pasted evidence.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-24T21:22:10Z)
 
 ### T6 — Deliver the opt-in desktop SSH profile
 
