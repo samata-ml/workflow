@@ -1,6 +1,6 @@
 # Dev Container migration
 
-**Status:** ready | **Updated:** 2026-12-23T21:16:36Z
+**Status:** ready | **Updated:** 2026-12-24T15:56:20Z
 **Authors:** Codex (GPT-6), Codex (gpt-6.2-sol), Claude Code (Claude Sonnet 5.5), Claude Code (claude-opus-5-5) | **Created:** 2026-11-28T15:22:43Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-23T20:24:22Z | **Verification:** approved
 **Verified hash:** sha256:5be478c11e3336c29a0e4092e65cb50a774cf4596de88de5c29e3f1fed1e1e63
@@ -131,11 +131,11 @@
 - **Must not touch:** `.githooks/pre-commit`, `.github/workflows/verify.yml`, `.github/workflows/static-checks.yml`, `.github/pr-evidence.json`, `templates/github/`, `scripts/dev/profile-skills.py`, `specification/plans/archive/`
 - **Implementation:** Start with an operator handoff if no resolution blocks are available: the maintainer pushes the plan branch, opens its pull request (see Hosted evidence protocol) and pastes both jobs' resolution and evidence blocks from a head that contains T1. Write `devcontainer/base/toolchain.lock.json` from the two blocks with `--write-lock`, and compare the artifact checksums with the publishers' checksum files. Extend both architecture jobs, after the resolve step, with a `locked` build (`--build-arg TOOLCHAIN_MODE=locked`, tagged `workflow-fixture-base`), `--compare` of its report against the committed lock, tool versions as `vscode`, and a negative step that builds from a disposable copy of the build context whose lock has one artifact checksum altered and expects a non-zero exit and the checksum diagnostic before any artifact is installed. Extend the contract test to require the real lock: valid for both platforms, `inputsSha256` equal to the inputs file, Bun and Node equal to `verify.yml`, and the `Dockerfile` equal to the lock. Commit and hand off for the proving run.
 - **Acceptance criteria:**
-  - [ ] Each pasted resolution block passes `--write-lock`; the evidence block of each job shows `runner_arch`, `daemon_arch` and `image_arch` of `x86_64` for `devcontainer-amd64` and `aarch64` for `devcontainer-arm64`. The history evidence records the run and job URLs, the head commit, and the publisher-checksum comparison for every artifact, or the publisher URL with "none published".
-  - [ ] At a later head that contains the committed lock, both jobs pass with `check.locked_build=PASS`, `check.lock_match=PASS`, `check.tool_versions=PASS` and `check.bad_checksum_refused=PASS`, and report the expected architectures. The locked tools report the locked versions as `vscode`. The history evidence records the run and job URLs, the head commit, the reported architectures and Docker server versions, and the hosted `static-checks-zizmor` conclusion for that head.
-  - [ ] Following SCRIPT-02, the contract test runs `--check` on the real lock for each platform and it exits `0`, and the shared validator rejects the real lock when paired with an altered copy of the inputs file (`inputsSha256` mismatch).
+  - [x] Each pasted resolution block passes `--write-lock`; the evidence block of each job shows `runner_arch`, `daemon_arch` and `image_arch` of `x86_64` for `devcontainer-amd64` and `aarch64` for `devcontainer-arm64`. The history evidence records the run and job URLs, the head commit, and the publisher-checksum comparison for every artifact, or the publisher URL with "none published".
+  - [x] At a later head that contains the committed lock, both jobs pass with `check.locked_build=PASS`, `check.lock_match=PASS`, `check.tool_versions=PASS` and `check.bad_checksum_refused=PASS`, and report the expected architectures. The locked tools report the locked versions as `vscode`. The history evidence records the run and job URLs, the head commit, the reported architectures and Docker server versions, and the hosted `static-checks-zizmor` conclusion for that head.
+  - [x] Following SCRIPT-02, the contract test runs `--check` on the real lock for each platform and it exits `0`, and the shared validator rejects the real lock when paired with an altered copy of the inputs file (`inputsSha256` mismatch).
 - **Verification:** `bun run verify`. Hosted `devcontainer-amd64` and `devcontainer-arm64` evidence as in the Base fixture below.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-24T15:56:20Z)
 
 ### T3 — Open, verify and contribute from a clean hub clone
 
