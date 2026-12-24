@@ -1,0 +1,14 @@
+{
+	"name": "governance",
+	"build": {
+		"dockerfile": "Dockerfile",
+		"context": "."
+	},
+	"containerUser": "vscode",
+	"remoteUser": "vscode",
+	"updateRemoteUserUID": true,
+	"init": true,
+	"runArgs": ["--cap-drop=ALL", "--security-opt=no-new-privileges"],
+	"postCreateCommand": "scripts/dev/container-setup",
+	"waitFor": "postCreateCommand"
+}

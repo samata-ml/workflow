@@ -95,6 +95,60 @@ Install Bun and Python 3.10 or later, run `npm ci`, then `bun run verify`. The c
 
 The container covers contribution and verification. Planning, reviewing, implementing and landing changes with agents still follows the current lane: linked worktrees, the [workflow guide](WORKFLOW.md) and the [isolated session profile](isolated-session-profile.md).
 
+## Adopting in another repository
+
+Each repository owns its configuration, setup, verification and release. Starters are in [templates/devcontainer/](../templates/devcontainer/):
+
+- **`spoke/`** is a single-image configuration with an example setup hook, `scripts/dev/container-setup`, and an example thin child Dockerfile.
+- **`governance/`** builds locally from its own copy of the base recipe. It names no hub image, bundle or pin, so it works before the hub image exists. Policy generation and the first governance revision are not part of it.
+
+No public image is published yet. [V1 workflow bundle publication](../specification/plans/v1-workflow-bundle-publication.md) owns publishing it; until then there is no digest to adopt, and no placeholder may be committed as one.
+
+### Pin the base image
+
+Render the spoke from a clone of this repository with the reviewed digest, then copy the result into your repository:
+
+```sh
+python3 templates/devcontainer/check_starter.py render \
+  --template templates/devcontainer/spoke \
+  --image <registry>/<repository>@sha256:<64 hex digits> \
+  --out <new directory>
+```
+
+A repository that needs its own tools adds `--dockerfile`. That writes `.devcontainer/Dockerfile`, whose `FROM` line pins the same base by digest; add only your own locked, checksum-verified tools below it. A repository that already has a Dockerfile pins the base the same way in its `FROM` line.
+
+After committing, check the repository:
+
+```sh
+python3 <workflow clone>/templates/devcontainer/check_starter.py check .
+```
+
+It refuses a tag or unresolved placeholder, a `FROM` without a digest, mounts, features, host-side hooks, host environment variables, other run arguments, a root user and a setup hook that is not a tracked file. A setting it refuses needs your own review; it does not mean the setting is always wrong.
+
+### Change or restore a pin
+
+Change the digest in one commit and rebuild with `--remove-existing-container`. To go back, revert that commit and rebuild: the previous image returns and your commits stay in the clone. When the V1 adoption change arrives, update or restore the image, workflow bundle and source pins together, in one commit and one revert.
+
+### Checklist for each adopter
+
+| Adopter    | Start from                   | Keep and verify in your own repository                                                                                                           | Owner and adoption evidence                                     |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| governance | `governance/` (local build)  | Your policy-generation checks. Publish your first revision before the hub pins it.                                                               | governance maintainer; the governance repository's pull request |
+| `web-ml`   | `spoke/` with `--dockerfile` | Your registered Zig and Emscripten WASM verification, with the toolchain in your overlay.                                                        | `web-ml` maintainer; the `web-ml` pull request                  |
+| Samata app | `spoke/` with `--dockerfile` | Your locked browser and app checks, including the existing Firefox and WebKit lanes. Consume only pinned public `web-ml` packages and contracts. | app maintainer; the app repository's pull request               |
+| datasets   | `spoke/` with `--dockerfile` | A locked Python environment and your valid and invalid metadata check.                                                                           | datasets maintainer; the datasets repository's pull request     |
+
+In each repository:
+
+- [ ] Render or copy the starter and replace the setup hook with your frozen dependency install.
+- [ ] Confirm that the verification command you document is the one in your `AGENTS.md`.
+- [ ] Run `check_starter.py check` on the committed configuration.
+- [ ] Verify in a fresh clone on each architecture you will claim, and record the run. A run on one architecture says nothing about the other.
+- [ ] Keep a native route for contributors who do not use a container.
+- [ ] Have your own maintainer review and land the change before you advertise support.
+
+This repository's hosted job exercises the starters with synthetic fixtures only. It needs no sibling checkout or unpublished sibling code, and it does not certify any sibling.
+
 ## What has been exercised
 
-Hosted jobs build the image and run the command line route on native `linux/amd64` and `linux/arm64` with Docker Engine. No editor or desktop host has been recorded yet, so none is advertised as tested.
+Hosted jobs build the image and run the command line route on native `linux/amd64` and `linux/arm64` with Docker Engine. The repository's own verification was also run once in the VS Code editor route on macOS 27.3 (arm64) with Docker Desktop 4.103.0, VS Code 1.151.1 and Dev Containers 0.491.0. That session forwarded the macOS SSH agent with no key in it; the command above that turns forwarding off has not been exercised. No other editor or desktop host is advertised as tested.

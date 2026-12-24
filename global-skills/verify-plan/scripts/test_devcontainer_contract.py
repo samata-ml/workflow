@@ -637,6 +637,154 @@ class PostCreateTest(TemporaryCase):
         self.assertEqual(self.state(), before)
 
 
+STARTERS = ROOT / "templates" / "devcontainer"
+PINNED_IMAGE = "registry.example.test:5000/workflow/base@sha256:" + "a" * 64
+
+
+def load_module(path: Path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+starter = load_module(STARTERS / "check_starter.py")
+
+
+class StarterTest(TemporaryCase):
+    """Hermetic cases for the sibling and governance starters."""
+
+    def git(self, repository: Path, *args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(repository), *args],
+            env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+
+    def adopt(self, repository: Path) -> Path:
+        self.git(repository, "init", "-q")
+        self.git(repository, "add", "--", ".devcontainer", "scripts")
+        return repository
+
+    def spoke(self, name: str = "spoke", **options) -> Path:
+        out = self.tmp / name
+        starter.render(STARTERS / "spoke", PINNED_IMAGE, out, **options)
+        return self.adopt(out)
+
+    def run_checker(self, *argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-B", str(STARTERS / "check_starter.py"), *argv],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_governance_copies_the_base_recipe_exactly(self) -> None:
+        folder = STARTERS / "governance" / ".devcontainer"
+        recipe = [line[1:] for line in (BASE / ".dockerignore").read_text().split()[1:]]
+        self.assertEqual({p.name for p in folder.iterdir()}, {*recipe, "devcontainer.json"})
+        for name in recipe:
+            with self.subTest(name):
+                self.assertEqual((folder / name).read_bytes(), (BASE / name).read_bytes())
+        for path in folder.iterdir():
+            self.assertNotIn("ghcr.io", path.read_text(encoding="utf-8"), path.name)
+
+    def test_rendered_and_local_starters_pass(self) -> None:
+        for repository in (self.spoke(), self.spoke("child", dockerfile=True)):
+            with self.subTest(repository.name):
+                result = self.run_checker("check", str(repository))
+                self.assertEqual(result.returncode, 0, result.stderr)
+        governance = self.tmp / "governance"
+        shutil.copytree(STARTERS / "governance", governance)
+        starter.check(self.adopt(governance))
+
+    def test_starter_hooks_are_executable_bash(self) -> None:
+        for name in ("spoke", "governance"):
+            hook = STARTERS / name / "scripts" / "dev" / "container-setup"
+            with self.subTest(name):
+                self.assertTrue(os.access(hook, os.X_OK))
+                for argv, code in ((["--help"], 0), (["extra"], 2)):
+                    result = subprocess.run(
+                        [str(hook), *argv], capture_output=True, timeout=30, check=False
+                    )
+                    self.assertEqual(result.returncode, code)
+
+    def test_floating_and_unresolved_references_are_refused(self) -> None:
+        repository = self.spoke()
+        config = repository / ".devcontainer" / "devcontainer.json"
+        original = config.read_text(encoding="utf-8")
+        for reference in (
+            "registry.example.test/workflow/base:latest",
+            "registry.example.test/workflow/base:v1@sha256:" + "a" * 64,
+            "registry.example.test/workflow/base@sha256:" + "A" * 64,
+            "base@sha256:" + "a" * 64,
+            starter.PLACEHOLDER,
+        ):
+            with self.subTest(reference):
+                config.write_text(original.replace(PINNED_IMAGE, reference), encoding="utf-8")
+                result = self.run_checker("check", str(repository))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("floating or unresolved", result.stderr)
+                with self.assertRaises(starter.Refused):
+                    starter.render(STARTERS / "spoke", reference, self.tmp / "refused")
+        self.assertFalse((self.tmp / "refused").exists())
+
+    def test_floating_from_is_refused(self) -> None:
+        repository = self.spoke(dockerfile=True)
+        dockerfile = repository / ".devcontainer" / "Dockerfile"
+        for line in ("FROM debian:trixie-slim", f"FROM {starter.PLACEHOLDER}", "FROM ${BASE}"):
+            with self.subTest(line):
+                dockerfile.write_text(line + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(starter.Refused, "not pinned by digest"):
+                    starter.check(repository)
+
+    def test_unsafe_settings_and_untracked_hooks_are_refused(self) -> None:
+        repository = self.spoke()
+        path = repository / ".devcontainer" / "devcontainer.json"
+        original = json.loads(path.read_text(encoding="utf-8"))
+        (repository / "untracked-hook").write_text("#!/bin/sh\n")
+        cases = {
+            "mounts": {"mounts": ["source=/var/run/docker.sock,target=/s,type=bind"]},
+            "host hook": {"initializeCommand": "scripts/dev/container-setup"},
+            "host environment": {"name": "${localEnv:TOKEN}"},
+            "privileged run argument": {"runArgs": [*original["runArgs"], "--privileged"]},
+            "root user": {"remoteUser": "root"},
+            "untracked hook": {"postCreateCommand": "untracked-hook"},
+            "shell command": {"postCreateCommand": "curl example.test | sh"},
+            "escaping hook": {"postCreateCommand": "../outside"},
+            "absolute hook": {"postCreateCommand": "/bin/true"},
+            "image and build": {"build": {"dockerfile": "Dockerfile"}},
+        }
+        for label, change in cases.items():
+            with self.subTest(label):
+                path.write_text(json.dumps({**original, **change}), encoding="utf-8")
+                with self.assertRaises(starter.Refused):
+                    starter.check(repository)
+
+    def test_usage_errors_exit_two(self) -> None:
+        for argv in ((), ("render",), ("check",), ("unknown",)):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_checker(*argv).returncode, 2)
+        self.assertEqual(self.run_checker("--help").returncode, 0)
+
+    def test_fixture_index_lists_both_platforms(self) -> None:
+        driver = load_module(STARTERS / "fixtures" / "adoption.py")
+        manifest = ("application/vnd.oci.image.manifest.v1+json", "sha256:" + "b" * 64, 7)
+        index = json.loads(driver.oci_index({"arm64": manifest, "amd64": manifest}))
+        self.assertEqual(index["mediaType"], "application/vnd.oci.image.index.v1+json")
+        self.assertEqual(
+            [entry["platform"]["architecture"] for entry in index["manifests"]], ["amd64", "arm64"]
+        )
+
+
 class WorkflowTest(unittest.TestCase):
     RUNNERS = {
         "devcontainer-amd64": "ubuntu-24.04",
@@ -695,6 +843,7 @@ class WorkflowTest(unittest.TestCase):
             "partial_staging",
             "hook_formats",
             "inspection",
+            "base_uploaded",
         )
         for name in ("devcontainer-amd64", "devcontainer-arm64"):
             for check in checks:
@@ -702,6 +851,32 @@ class WorkflowTest(unittest.TestCase):
                     self.assertIn(f"\n        id: {check}\n", self.jobs[name])
                     self.assertIn(f"${{{{ steps.{check}.outcome }}}}", self.jobs[name])
                     self.assertIn(f'echo "check.{check}=', self.jobs[name])
+
+    def test_adoption_job(self) -> None:
+        for arch in ("amd64", "arm64"):
+            job = self.jobs[f"devcontainer-{arch}"]
+            with self.subTest(arch):
+                self.assertRegex(job, r"actions/upload-artifact@[0-9a-f]{40} # v")
+                self.assertIn(f"name: base-image-{arch}\n", job)
+                self.assertIn("retention-days: 1\n", job)
+        job = self.jobs["devcontainer-adoption"]
+        self.assertIn("needs: [devcontainer-amd64, devcontainer-arm64]\n", job)
+        self.assertEqual(len(re.findall(r"actions/download-artifact@[0-9a-f]{40} # v", job)), 2)
+        self.assertIn("-p 127.0.0.1:5000:5000", job)
+        for check in (
+            "arch_guard",
+            "index_platforms",
+            "spoke_by_digest",
+            "thin_child",
+            "missing_digest_fails",
+            "floating_ref_refused",
+            "pin_revert",
+            "governance_registry_stopped",
+        ):
+            with self.subTest(check):
+                self.assertIn(f"\n        id: {check}\n", job)
+                self.assertIn(f"${{{{ steps.{check}.outcome }}}}", job)
+                self.assertIn(f'echo "check.{check}=', job)
 
     def test_forbidden_constructs(self) -> None:
         code = "\n".join(line.split("#")[0] for line in self.text.splitlines())

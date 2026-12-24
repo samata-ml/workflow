@@ -101,6 +101,10 @@ The root receipt enforces the manifest root list only. For each external check r
 
 V1 owns the reusable CI workflow and the container owns tool provisioning. The owning CI review pins immutable actions and inputs, runs read-only fork checks without secrets or local sibling dependencies, and retains exact commit, check IDs, argv, scope/mode, tool and artefact digests, result and run link. Publishing, workflow activation and consumer approval remain separate owner decisions.
 
+## Dev Container adoption
+
+Container setup is optional and separate from the steps above. Start from the starters and follow the checklist in [Adopting in another repository](dev-containers.md#adopting-in-another-repository). Each repository keeps its own verification and lands its own configuration.
+
 ## Community files
 
 Each public repository vendors the community file set from `templates/community/`, fills every `{{UPPER_SNAKE}}` placeholder and checks the result with `python3 templates/community/check_community.py <root> --adopted`. The organisation defaults under `org-defaults/` go to the `samata-ml/.github` repository once the maintainer creates it.

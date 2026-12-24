@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!.dockerignore
+!toolchain.inputs.json
+!toolchain.lock.json
+!install-toolchain.sh
+!install_toolchain.py

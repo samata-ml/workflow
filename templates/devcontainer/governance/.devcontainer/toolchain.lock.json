@@ -1,0 +1,162 @@
+{
+	"base": "docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979",
+	"debianSnapshot": "20261221T000000Z",
+	"format": 1,
+	"inputsSha256": "3c2bb9bcc9e2136fc652a7590dd23549072d75ccd3581b464ceeb22ef29102b6",
+	"platforms": {
+		"linux/amd64": {
+			"apt": {
+				"bash": "5.2.37-2+b10",
+				"ca-certificates": "20250419+deb13u1",
+				"coreutils": "9.7-3",
+				"curl": "8.14.1-2+deb13u7",
+				"git": "1:2.47.3-0+deb13u1",
+				"git-man": "1:2.47.3-0+deb13u1",
+				"libbrotli1": "1.1.0-2+deb13u1",
+				"libcom-err2": "1.47.2-3+b12",
+				"libcurl3t64-gnutls": "8.14.1-2+deb13u7",
+				"libcurl4t64": "8.14.1-2+deb13u7",
+				"liberror-perl": "0.17030-1",
+				"libexpat1": "2.9.0-1~deb13u1",
+				"libffi8": "3.4.8-2",
+				"libgdbm-compat4t64": "1.24-2",
+				"libgdbm6t64": "1.24-2",
+				"libgnutls30t64": "3.8.9-3+deb13u4",
+				"libgssapi-krb5-2": "1.21.3-5+deb13u2",
+				"libidn2-0": "2.3.8-2",
+				"libk5crypto3": "1.21.3-5+deb13u2",
+				"libkeyutils1": "1.6.3-6",
+				"libkrb5-3": "1.21.3-5+deb13u2",
+				"libkrb5support0": "1.21.3-5+deb13u2",
+				"libldap2": "2.6.10+dfsg-1",
+				"libncursesw6": "6.5+20250216-2",
+				"libnghttp2-14": "1.64.0-1.1+deb13u2",
+				"libnghttp3-9": "1.8.0-1",
+				"libngtcp2-16": "1.11.0-1+deb13u1",
+				"libngtcp2-crypto-gnutls8": "1.11.0-1+deb13u1",
+				"libp11-kit0": "0.25.5-3",
+				"libperl5.40": "5.40.1-6+deb13u1",
+				"libpsl5t64": "0.21.2-1.1+b1",
+				"libpython3-stdlib": "3.13.5-1",
+				"libpython3.13-minimal": "3.13.5-2+deb13u5",
+				"libpython3.13-stdlib": "3.13.5-2+deb13u5",
+				"libreadline8t64": "8.2-6",
+				"librtmp1": "2.4+20151223.gitfa8646d.1-2+b5",
+				"libsasl2-2": "2.1.28+dfsg1-9",
+				"libsasl2-modules-db": "2.1.28+dfsg1-9",
+				"libssh2-1t64": "1.11.1-1+deb13u2",
+				"libtasn1-6": "4.20.0-2+deb13u1",
+				"libunistring5": "1.3-2",
+				"media-types": "13.0.0",
+				"netbase": "6.5",
+				"openssl": "3.5.10-1~deb13u1",
+				"perl": "5.40.1-6+deb13u1",
+				"perl-modules-5.40": "5.40.1-6+deb13u1",
+				"python3": "3.13.5-1",
+				"python3-minimal": "3.13.5-1",
+				"python3.13": "3.13.5-2+deb13u5",
+				"python3.13-minimal": "3.13.5-2+deb13u5",
+				"readline-common": "8.2-6"
+			},
+			"artifacts": {
+				"bun": {
+					"sha256": "3e730528d89775f03f87f05c06787c4df4099d0a37f3f252e7b829cb23816e18",
+					"url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.3/bun-linux-x64.zip",
+					"version": "1.4.3"
+				},
+				"dprint": {
+					"sha256": "37f4cbae7c51762ab373f0bf9629fa24238d163423640af8fbf9be9ef1c57ae0",
+					"url": "https://github.com/dprint/dprint/releases/download/0.66.3/dprint-x86_64-unknown-linux-gnu.zip",
+					"version": "0.66.3"
+				},
+				"node": {
+					"sha256": "22982235e1b71fa8850f82edd09cdae7e3f32df1764a9ec298c72d25ef2c164f",
+					"url": "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz",
+					"version": "22.12.0"
+				},
+				"ruff": {
+					"sha256": "94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3",
+					"url": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-gnu.tar.gz",
+					"version": "0.17.6"
+				}
+			}
+		},
+		"linux/arm64": {
+			"apt": {
+				"bash": "5.2.37-2+b10",
+				"ca-certificates": "20250419+deb13u1",
+				"coreutils": "9.7-3",
+				"curl": "8.14.1-2+deb13u7",
+				"git": "1:2.47.3-0+deb13u1",
+				"git-man": "1:2.47.3-0+deb13u1",
+				"libbrotli1": "1.1.0-2+deb13u1",
+				"libcom-err2": "1.47.2-3+b12",
+				"libcurl3t64-gnutls": "8.14.1-2+deb13u7",
+				"libcurl4t64": "8.14.1-2+deb13u7",
+				"liberror-perl": "0.17030-1",
+				"libexpat1": "2.9.0-1~deb13u1",
+				"libffi8": "3.4.8-2",
+				"libgdbm-compat4t64": "1.24-2",
+				"libgdbm6t64": "1.24-2",
+				"libgnutls30t64": "3.8.9-3+deb13u4",
+				"libgssapi-krb5-2": "1.21.3-5+deb13u2",
+				"libidn2-0": "2.3.8-2",
+				"libk5crypto3": "1.21.3-5+deb13u2",
+				"libkeyutils1": "1.6.3-6",
+				"libkrb5-3": "1.21.3-5+deb13u2",
+				"libkrb5support0": "1.21.3-5+deb13u2",
+				"libldap2": "2.6.10+dfsg-1",
+				"libncursesw6": "6.5+20250216-2",
+				"libnghttp2-14": "1.64.0-1.1+deb13u2",
+				"libnghttp3-9": "1.8.0-1",
+				"libngtcp2-16": "1.11.0-1+deb13u1",
+				"libngtcp2-crypto-gnutls8": "1.11.0-1+deb13u1",
+				"libp11-kit0": "0.25.5-3",
+				"libperl5.40": "5.40.1-6+deb13u1",
+				"libpsl5t64": "0.21.2-1.1+b1",
+				"libpython3-stdlib": "3.13.5-1",
+				"libpython3.13-minimal": "3.13.5-2+deb13u5",
+				"libpython3.13-stdlib": "3.13.5-2+deb13u5",
+				"libreadline8t64": "8.2-6",
+				"librtmp1": "2.4+20151223.gitfa8646d.1-2+b5",
+				"libsasl2-2": "2.1.28+dfsg1-9",
+				"libsasl2-modules-db": "2.1.28+dfsg1-9",
+				"libssh2-1t64": "1.11.1-1+deb13u2",
+				"libtasn1-6": "4.20.0-2+deb13u1",
+				"libunistring5": "1.3-2",
+				"media-types": "13.0.0",
+				"netbase": "6.5",
+				"openssl": "3.5.10-1~deb13u1",
+				"perl": "5.40.1-6+deb13u1",
+				"perl-modules-5.40": "5.40.1-6+deb13u1",
+				"python3": "3.13.5-1",
+				"python3-minimal": "3.13.5-1",
+				"python3.13": "3.13.5-2+deb13u5",
+				"python3.13-minimal": "3.13.5-2+deb13u5",
+				"readline-common": "8.2-6"
+			},
+			"artifacts": {
+				"bun": {
+					"sha256": "efa9813da5ed72423bf847f916e8d2c47c0d776add972354026a75e10da9aa21",
+					"url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.3/bun-linux-aarch64.zip",
+					"version": "1.4.3"
+				},
+				"dprint": {
+					"sha256": "434c0da674ecd9202e7cafc3058c19d31d60703eece6a25def5f57e6c6a0a4e8",
+					"url": "https://github.com/dprint/dprint/releases/download/0.66.3/dprint-aarch64-unknown-linux-gnu.zip",
+					"version": "0.66.3"
+				},
+				"node": {
+					"sha256": "8cfd5a8b9afae5a2e0bd86b0148ca31d2589c0ea669c2d0b11c132e35d90ed68",
+					"url": "https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-arm64.tar.xz",
+					"version": "22.12.0"
+				},
+				"ruff": {
+					"sha256": "d4eea36ee6228f6c6bbcf0aea4ebf66fe0e595eedc6cffe628d7b8ba3623390f",
+					"url": "https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-aarch64-unknown-linux-gnu.tar.gz",
+					"version": "0.17.6"
+				}
+			}
+		}
+	}
+}
