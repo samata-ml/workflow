@@ -6,8 +6,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -21,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[3]
 BASE = ROOT / "devcontainer" / "base"
 INSTALLER = BASE / "install_toolchain.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "devcontainer.yml"
+POST_CREATE = ROOT / "scripts" / "dev" / "post-create"
 
 
 def load_installer():
@@ -446,6 +449,182 @@ class LockWriterTest(TemporaryCase):
         self.assertIn("MISMATCH apt.git", err)
 
 
+class DevContainerConfigTest(unittest.TestCase):
+    def test_contributor_configuration(self) -> None:
+        path = ROOT / ".devcontainer" / "devcontainer.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        build = config.pop("build")
+        self.assertEqual((path.parent / build["dockerfile"]).resolve(), BASE / "Dockerfile")
+        self.assertEqual((path.parent / build["context"]).resolve(), BASE)
+        # Exact equality: any mount, feature, extension, environment or extra hook is a change.
+        self.assertEqual(
+            config,
+            {
+                "name": "workflow",
+                "containerUser": "vscode",
+                "remoteUser": "vscode",
+                "updateRemoteUserUID": True,
+                "init": True,
+                "runArgs": ["--cap-drop=ALL", "--security-opt=no-new-privileges"],
+                "postCreateCommand": "scripts/dev/post-create",
+                "waitFor": "postCreateCommand",
+            },
+        )
+
+
+FAKE_TOOL = """#!{python}
+import os, subprocess, sys, time
+name = os.path.basename(sys.argv[0])
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(" ".join([name, *sys.argv[1:]]) + "\\n")
+if name == "timeout":
+    try:
+        sys.exit(subprocess.run(sys.argv[2:], timeout=float(os.environ["FAKE_LIMIT"])).returncode)
+    except subprocess.TimeoutExpired:
+        sys.exit(124)
+if os.environ.get("FAKE_NPM") == "hang":
+    time.sleep(60)
+sys.exit(1 if os.environ.get("FAKE_NPM") == "fail" else 0)
+"""
+
+
+class PostCreateTest(TemporaryCase):
+    """The real scripts/dev/post-create with fake npm, bun and timeout on PATH."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        exec_path = subprocess.run(
+            ["git", "--exec-path"], capture_output=True, text=True, timeout=30, check=True
+        ).stdout.strip()
+        for name, target in {
+            "git": str(Path(exec_path) / "git"),
+            "python3": sys.executable,
+            "bash": shutil.which("bash"),
+        }.items():
+            (self.bin / name).symlink_to(target)
+        for name in ("npm", "bun", "timeout"):
+            (self.bin / name).write_text(FAKE_TOOL.format(python=sys.executable))
+            (self.bin / name).chmod(0o755)
+        self.log = self.tmp / "log"
+        self.env = {
+            "PATH": str(self.bin),
+            "HOME": str(self.tmp),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "FAKE_LOG": str(self.log),
+            "FAKE_LIMIT": "30",
+        }
+        self.clone = self.tmp / "clone"
+        self.clone.mkdir()
+        self.git("init", "-q")
+        (self.clone / "tracked").write_text("tracked\n")
+        self.git("add", "--", "tracked")
+        identity = ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid")
+        self.git(*identity, "-c", "commit.gpgsign=false", "commit", "-qm", "seed")
+
+    def git(self, *args: str, check: bool = True) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.clone,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=check,
+        ).stdout
+
+    def run_setup(self, *args: str, cwd: Path | None = None, **env: str):
+        return subprocess.run(
+            [str(POST_CREATE), *args],
+            cwd=cwd or self.clone,
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def state(self) -> tuple:
+        return (
+            (self.clone / ".git" / "config").read_bytes(),
+            self.git("status", "--porcelain", "--untracked-files=all"),
+            self.git("ls-files", "--stage"),
+            self.git("for-each-ref"),
+        )
+
+    def test_usage(self) -> None:
+        before = self.state()
+        help_run = self.run_setup("--help")
+        self.assertEqual(help_run.returncode, 0, help_run.stderr)
+        self.assertIn("usage:", help_run.stdout)
+        for args in (("extra",), ("--help", "extra")):
+            result = self.run_setup(*args)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("usage:", result.stderr)
+        self.assertEqual(self.state(), before)
+        self.assertFalse(self.log.exists())
+
+    def test_missing_tool_changes_nothing(self) -> None:
+        before = self.state()
+        for tool in ("git", "npm", "bun", "python3", "timeout"):
+            with self.subTest(tool):
+                path = self.bin / tool
+                path.rename(self.tmp / "hidden")
+                result = self.run_setup()
+                (self.tmp / "hidden").rename(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{tool} is not on PATH", result.stderr)
+                self.assertEqual(self.state(), before)
+                self.assertFalse(self.log.exists())
+
+    def test_non_clone_and_linked_worktree_are_refused(self) -> None:
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.git("worktree", "add", "-q", "--detach", str(self.tmp / "linked"))
+        before = self.state()
+        for folder, message in (
+            (plain, "not a usable Git clone"),
+            (self.tmp / "linked", "not an ordinary clone"),
+        ):
+            with self.subTest(folder.name):
+                result = self.run_setup(cwd=folder)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+        self.assertEqual(self.state(), before)
+        self.assertFalse(self.log.exists())
+
+    def test_failed_or_timed_out_install_leaves_git_settings_alone(self) -> None:
+        before = self.state()
+        for env in ({"FAKE_NPM": "fail"}, {"FAKE_NPM": "hang", "FAKE_LIMIT": "1"}):
+            with self.subTest(**env):
+                result = self.run_setup(**env)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("npm ci failed", result.stderr)
+                self.assertEqual(self.state(), before)
+
+    def test_sets_a_missing_hook_path_once(self) -> None:
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["timeout 600 npm ci", "npm ci"])
+        self.assertEqual(self.git("config", "--local", "core.hooksPath"), ".githooks\n")
+        self.assertEqual(self.git("config", "--get", "blame.ignoreRevsFile", check=False), "")
+        before = self.state()
+        again = self.run_setup()
+        self.assertEqual((again.returncode, again.stderr), (0, ""))
+        self.assertEqual(self.state(), before)
+
+    def test_preserves_custom_settings(self) -> None:
+        self.git("config", "core.hooksPath", "custom-hooks")
+        self.git("config", "blame.ignoreRevsFile", "custom-revs")
+        before = self.state()
+        result = self.run_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("keeping your core.hooksPath 'custom-hooks'", result.stderr)
+        self.assertEqual(self.state(), before)
+
+
 class WorkflowTest(unittest.TestCase):
     RUNNERS = {
         "devcontainer-amd64": "ubuntu-24.04",
@@ -491,7 +670,20 @@ class WorkflowTest(unittest.TestCase):
                     self.assertNotIn("${{", script)
 
     def test_architecture_jobs_report_the_locked_checks(self) -> None:
-        checks = ("locked_build", "lock_match", "tool_versions", "bad_checksum_refused")
+        checks = (
+            "locked_build",
+            "lock_match",
+            "tool_versions",
+            "bad_checksum_refused",
+            "clean_clone_up",
+            "verify_in_container",
+            "setup_idempotent",
+            "hooks_path_preserved",
+            "failed_install_safe",
+            "partial_staging",
+            "hook_formats",
+            "inspection",
+        )
         for name in ("devcontainer-amd64", "devcontainer-arm64"):
             for check in checks:
                 with self.subTest(job=name, check=check):

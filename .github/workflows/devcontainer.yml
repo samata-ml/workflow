@@ -29,6 +29,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          # The fixture clone needs the history.
+          fetch-depth: 0
       - name: Refuse an unexpected architecture
         id: arch_guard
         run: |
@@ -132,6 +134,155 @@ jobs:
           fi
           cat "$RUNNER_TEMP/bad-checksum.log"
           grep -F "install_toolchain: checksum mismatch for ruff" "$RUNNER_TEMP/bad-checksum.log"
+      - name: Set up Node for the Dev Containers CLI
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22.12.0"
+      - name: Start the Dev Container in a fresh clone
+        id: clean_clone_up
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          fixture="$RUNNER_TEMP/workflow"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$fixture"
+          git -C "$fixture" checkout --quiet --detach "$(git rev-parse HEAD)"
+          cd "$fixture"
+          npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+      - name: Verify inside the Dev Container
+        id: verify_in_container
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            test "$(id -un)" = vscode
+            probe=$(mktemp -p . devcontainer-probe.XXXXXX)
+            echo probe >"$probe"
+            rm "$probe"
+          '
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bun run verify
+      - name: Run the setup again without changes
+        id: setup_idempotent
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          state() {
+            git status --porcelain --untracked-files=all
+            git ls-files --stage
+            git for-each-ref
+            git rev-parse HEAD
+            git config --local --list
+          }
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+          if git config --get blame.ignoreRevsFile; then exit 1; fi
+          [ -z "$(git status --porcelain --untracked-files=all)" ]
+          state >"$RUNNER_TEMP/state-before.txt"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          state >"$RUNNER_TEMP/state-after.txt"
+          diff "$RUNNER_TEMP/state-before.txt" "$RUNNER_TEMP/state-after.txt"
+      - name: Preserve a custom hook path and blame setting
+        id: hooks_path_preserved
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          git config --local core.hooksPath custom-hooks
+          git config --local blame.ignoreRevsFile custom-revs
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create \
+            >"$RUNNER_TEMP/custom.log" 2>&1
+          cat "$RUNNER_TEMP/custom.log"
+          grep -F "keeping your core.hooksPath 'custom-hooks'" "$RUNNER_TEMP/custom.log"
+          [ "$(git config --local --get core.hooksPath)" = custom-hooks ]
+          [ "$(git config --local --get blame.ignoreRevsFile)" = custom-revs ]
+          git config --local --unset blame.ignoreRevsFile
+          git config --local --unset core.hooksPath
+      - name: Leave Git settings alone when the dependency install fails
+        id: failed_install_safe
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          cp .git/config "$RUNNER_TEMP/config-before"
+          if npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . \
+            env npm_config_offline=true npm_config_cache=/tmp/empty-npm-cache \
+            scripts/dev/post-create >"$RUNNER_TEMP/failed.log" 2>&1; then
+            echo "setup succeeded without its dependencies" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/failed.log"
+          grep -F "post-create: npm ci failed" "$RUNNER_TEMP/failed.log"
+          cmp "$RUNNER_TEMP/config-before" .git/config
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+      - name: Run the partial-staging regression inside the container
+        id: partial_staging
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            cd global-skills/implement/scripts
+            python3 -B -m unittest -v test_pre_commit_hook
+          '
+      - name: Format a staged Markdown and Python change with the hook
+        id: hook_formats
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          printf '#  Probe\n\n\n* item\n' >hook-probe.md
+          printf 'probe = {  "a":1 }\n' >hook_probe.py
+          printf '# Probe\n\n- item\n' >"$RUNNER_TEMP/expected.md"
+          printf 'probe = {"a": 1}\n' >"$RUNNER_TEMP/expected.py"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            command -v dprint ruff
+            git add -- hook-probe.md hook_probe.py
+            git -c user.name=Fixture -c user.email=fixture@example.invalid \
+              -c commit.gpgsign=false commit -qm "hook probe"
+          '
+          git show HEAD:hook-probe.md | diff "$RUNNER_TEMP/expected.md" -
+          git show HEAD:hook_probe.py | diff "$RUNNER_TEMP/expected.py" -
+      - name: Inspect the running container
+        id: inspection
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          fixture="$RUNNER_TEMP/workflow"
+          cd "$fixture"
+          container=$(docker ps --quiet --filter "label=devcontainer.local_folder=$fixture")
+          docker inspect "$container" >"$RUNNER_TEMP/inspect.json"
+          python3 -I - "$RUNNER_TEMP/inspect.json" "$fixture" <<'PY'
+          import json, re, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              (container,) = json.load(handle)
+          host, config = container["HostConfig"], container["Config"]
+          mounts = [(m["Type"], m["Source"], m["Destination"]) for m in container["Mounts"]]
+          names = sorted(entry.split("=", 1)[0] for entry in config["Env"] or [])
+          print("user:", config["User"])
+          print("mounts:", mounts)
+          print("environment names:", names)
+          print("cap_drop:", host["CapDrop"], "cap_add:", host["CapAdd"])
+          print("security_opt:", host["SecurityOpt"], "privileged:", host["Privileged"])
+          assert config["User"] == "vscode"
+          assert mounts == [("bind", sys.argv[2], "/workspaces/workflow")]
+          assert host["CapDrop"] == ["ALL"] and not host["CapAdd"] and not host["Privileged"]
+          assert any(o.startswith("no-new-privileges") for o in host["SecurityOpt"] or [])
+          assert not [n for n in names if re.search("SSH|TOKEN|SECRET|PASSWORD|_KEY", n)]
+          PY
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            grep -E "^(CapEff|NoNewPrivs):" /proc/self/status
+            grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+            grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+            test ! -e /var/run/docker.sock
+            test -z "${SSH_AUTH_SOCK:-}"
+            test ! -e "$HOME/.ssh"
+            test ! -e "$HOME/.git-credentials"
+            test ! -e "$HOME/.netrc"
+            if git config --get-all credential.helper; then exit 1; fi
+          '
       - name: Print the evidence block
         if: always()
         env:
@@ -144,6 +295,14 @@ jobs:
           CHECK_LOCK_MATCH: ${{ steps.lock_match.outcome }}
           CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
           CHECK_BAD_CHECKSUM_REFUSED: ${{ steps.bad_checksum_refused.outcome }}
+          CHECK_CLEAN_CLONE_UP: ${{ steps.clean_clone_up.outcome }}
+          CHECK_VERIFY_IN_CONTAINER: ${{ steps.verify_in_container.outcome }}
+          CHECK_SETUP_IDEMPOTENT: ${{ steps.setup_idempotent.outcome }}
+          CHECK_HOOKS_PATH_PRESERVED: ${{ steps.hooks_path_preserved.outcome }}
+          CHECK_FAILED_INSTALL_SAFE: ${{ steps.failed_install_safe.outcome }}
+          CHECK_PARTIAL_STAGING: ${{ steps.partial_staging.outcome }}
+          CHECK_HOOK_FORMATS: ${{ steps.hook_formats.outcome }}
+          CHECK_INSPECTION: ${{ steps.inspection.outcome }}
         run: |
           set -uo pipefail
           verdict() {
@@ -167,6 +326,14 @@ jobs:
             echo "check.lock_match=$(verdict "$CHECK_LOCK_MATCH")"
             echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
             echo "check.bad_checksum_refused=$(verdict "$CHECK_BAD_CHECKSUM_REFUSED")"
+            echo "check.clean_clone_up=$(verdict "$CHECK_CLEAN_CLONE_UP")"
+            echo "check.verify_in_container=$(verdict "$CHECK_VERIFY_IN_CONTAINER")"
+            echo "check.setup_idempotent=$(verdict "$CHECK_SETUP_IDEMPOTENT")"
+            echo "check.hooks_path_preserved=$(verdict "$CHECK_HOOKS_PATH_PRESERVED")"
+            echo "check.failed_install_safe=$(verdict "$CHECK_FAILED_INSTALL_SAFE")"
+            echo "check.partial_staging=$(verdict "$CHECK_PARTIAL_STAGING")"
+            echo "check.hook_formats=$(verdict "$CHECK_HOOK_FORMATS")"
+            echo "check.inspection=$(verdict "$CHECK_INSPECTION")"
             echo "result=$(verdict "$JOB_STATUS")"
           } >"$RUNNER_TEMP/evidence.txt"
           cat "$RUNNER_TEMP/evidence.txt"
@@ -191,6 +358,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          # The fixture clone needs the history.
+          fetch-depth: 0
       - name: Refuse an unexpected architecture
         id: arch_guard
         run: |
@@ -294,6 +463,155 @@ jobs:
           fi
           cat "$RUNNER_TEMP/bad-checksum.log"
           grep -F "install_toolchain: checksum mismatch for ruff" "$RUNNER_TEMP/bad-checksum.log"
+      - name: Set up Node for the Dev Containers CLI
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22.12.0"
+      - name: Start the Dev Container in a fresh clone
+        id: clean_clone_up
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          fixture="$RUNNER_TEMP/workflow"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$fixture"
+          git -C "$fixture" checkout --quiet --detach "$(git rev-parse HEAD)"
+          cd "$fixture"
+          npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+      - name: Verify inside the Dev Container
+        id: verify_in_container
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            test "$(id -un)" = vscode
+            probe=$(mktemp -p . devcontainer-probe.XXXXXX)
+            echo probe >"$probe"
+            rm "$probe"
+          '
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bun run verify
+      - name: Run the setup again without changes
+        id: setup_idempotent
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          state() {
+            git status --porcelain --untracked-files=all
+            git ls-files --stage
+            git for-each-ref
+            git rev-parse HEAD
+            git config --local --list
+          }
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+          if git config --get blame.ignoreRevsFile; then exit 1; fi
+          [ -z "$(git status --porcelain --untracked-files=all)" ]
+          state >"$RUNNER_TEMP/state-before.txt"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          state >"$RUNNER_TEMP/state-after.txt"
+          diff "$RUNNER_TEMP/state-before.txt" "$RUNNER_TEMP/state-after.txt"
+      - name: Preserve a custom hook path and blame setting
+        id: hooks_path_preserved
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          git config --local core.hooksPath custom-hooks
+          git config --local blame.ignoreRevsFile custom-revs
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create \
+            >"$RUNNER_TEMP/custom.log" 2>&1
+          cat "$RUNNER_TEMP/custom.log"
+          grep -F "keeping your core.hooksPath 'custom-hooks'" "$RUNNER_TEMP/custom.log"
+          [ "$(git config --local --get core.hooksPath)" = custom-hooks ]
+          [ "$(git config --local --get blame.ignoreRevsFile)" = custom-revs ]
+          git config --local --unset blame.ignoreRevsFile
+          git config --local --unset core.hooksPath
+      - name: Leave Git settings alone when the dependency install fails
+        id: failed_install_safe
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          cp .git/config "$RUNNER_TEMP/config-before"
+          if npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . \
+            env npm_config_offline=true npm_config_cache=/tmp/empty-npm-cache \
+            scripts/dev/post-create >"$RUNNER_TEMP/failed.log" 2>&1; then
+            echo "setup succeeded without its dependencies" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/failed.log"
+          grep -F "post-create: npm ci failed" "$RUNNER_TEMP/failed.log"
+          cmp "$RUNNER_TEMP/config-before" .git/config
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+      - name: Run the partial-staging regression inside the container
+        id: partial_staging
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            cd global-skills/implement/scripts
+            python3 -B -m unittest -v test_pre_commit_hook
+          '
+      - name: Format a staged Markdown and Python change with the hook
+        id: hook_formats
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          printf '#  Probe\n\n\n* item\n' >hook-probe.md
+          printf 'probe = {  "a":1 }\n' >hook_probe.py
+          printf '# Probe\n\n- item\n' >"$RUNNER_TEMP/expected.md"
+          printf 'probe = {"a": 1}\n' >"$RUNNER_TEMP/expected.py"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            command -v dprint ruff
+            git add -- hook-probe.md hook_probe.py
+            git -c user.name=Fixture -c user.email=fixture@example.invalid \
+              -c commit.gpgsign=false commit -qm "hook probe"
+          '
+          git show HEAD:hook-probe.md | diff "$RUNNER_TEMP/expected.md" -
+          git show HEAD:hook_probe.py | diff "$RUNNER_TEMP/expected.py" -
+      - name: Inspect the running container
+        id: inspection
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          fixture="$RUNNER_TEMP/workflow"
+          cd "$fixture"
+          container=$(docker ps --quiet --filter "label=devcontainer.local_folder=$fixture")
+          docker inspect "$container" >"$RUNNER_TEMP/inspect.json"
+          python3 -I - "$RUNNER_TEMP/inspect.json" "$fixture" <<'PY'
+          import json, re, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              (container,) = json.load(handle)
+          host, config = container["HostConfig"], container["Config"]
+          mounts = [(m["Type"], m["Source"], m["Destination"]) for m in container["Mounts"]]
+          names = sorted(entry.split("=", 1)[0] for entry in config["Env"] or [])
+          print("user:", config["User"])
+          print("mounts:", mounts)
+          print("environment names:", names)
+          print("cap_drop:", host["CapDrop"], "cap_add:", host["CapAdd"])
+          print("security_opt:", host["SecurityOpt"], "privileged:", host["Privileged"])
+          assert config["User"] == "vscode"
+          assert mounts == [("bind", sys.argv[2], "/workspaces/workflow")]
+          assert host["CapDrop"] == ["ALL"] and not host["CapAdd"] and not host["Privileged"]
+          assert any(o.startswith("no-new-privileges") for o in host["SecurityOpt"] or [])
+          assert not [n for n in names if re.search("SSH|TOKEN|SECRET|PASSWORD|_KEY", n)]
+          PY
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            grep -E "^(CapEff|NoNewPrivs):" /proc/self/status
+            grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+            grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+            test ! -e /var/run/docker.sock
+            test -z "${SSH_AUTH_SOCK:-}"
+            test ! -e "$HOME/.ssh"
+            test ! -e "$HOME/.git-credentials"
+            test ! -e "$HOME/.netrc"
+            if git config --get-all credential.helper; then exit 1; fi
+          '
       - name: Print the evidence block
         if: always()
         env:
@@ -306,6 +624,14 @@ jobs:
           CHECK_LOCK_MATCH: ${{ steps.lock_match.outcome }}
           CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
           CHECK_BAD_CHECKSUM_REFUSED: ${{ steps.bad_checksum_refused.outcome }}
+          CHECK_CLEAN_CLONE_UP: ${{ steps.clean_clone_up.outcome }}
+          CHECK_VERIFY_IN_CONTAINER: ${{ steps.verify_in_container.outcome }}
+          CHECK_SETUP_IDEMPOTENT: ${{ steps.setup_idempotent.outcome }}
+          CHECK_HOOKS_PATH_PRESERVED: ${{ steps.hooks_path_preserved.outcome }}
+          CHECK_FAILED_INSTALL_SAFE: ${{ steps.failed_install_safe.outcome }}
+          CHECK_PARTIAL_STAGING: ${{ steps.partial_staging.outcome }}
+          CHECK_HOOK_FORMATS: ${{ steps.hook_formats.outcome }}
+          CHECK_INSPECTION: ${{ steps.inspection.outcome }}
         run: |
           set -uo pipefail
           verdict() {
@@ -329,6 +655,14 @@ jobs:
             echo "check.lock_match=$(verdict "$CHECK_LOCK_MATCH")"
             echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
             echo "check.bad_checksum_refused=$(verdict "$CHECK_BAD_CHECKSUM_REFUSED")"
+            echo "check.clean_clone_up=$(verdict "$CHECK_CLEAN_CLONE_UP")"
+            echo "check.verify_in_container=$(verdict "$CHECK_VERIFY_IN_CONTAINER")"
+            echo "check.setup_idempotent=$(verdict "$CHECK_SETUP_IDEMPOTENT")"
+            echo "check.hooks_path_preserved=$(verdict "$CHECK_HOOKS_PATH_PRESERVED")"
+            echo "check.failed_install_safe=$(verdict "$CHECK_FAILED_INSTALL_SAFE")"
+            echo "check.partial_staging=$(verdict "$CHECK_PARTIAL_STAGING")"
+            echo "check.hook_formats=$(verdict "$CHECK_HOOK_FORMATS")"
+            echo "check.inspection=$(verdict "$CHECK_INSPECTION")"
             echo "result=$(verdict "$JOB_STATUS")"
           } >"$RUNNER_TEMP/evidence.txt"
           cat "$RUNNER_TEMP/evidence.txt"
