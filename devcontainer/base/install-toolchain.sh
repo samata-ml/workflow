@@ -19,6 +19,10 @@ locked | resolve) ;;
 	exit 2
 	;;
 esac
+if [[ -z $platform ]]; then
+	echo "install-toolchain: TARGETPLATFORM is empty; build with BuildKit (check 'docker buildx version'), see docs/dev-containers.md" >&2
+	exit 2
+fi
 case $platform in
 linux/amd64 | linux/arm64) ;;
 *)

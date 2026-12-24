@@ -6,13 +6,23 @@ The repository ships a Dev Container, so you can verify a change without install
 
 Opening a Dev Container runs code from the checked-out revision: the image build, then `scripts/dev/post-create`. Read the diff first, or use the credential-free route below.
 
-An editor can share your Git credentials and SSH agent with the container. The repository configuration cannot prevent that. In VS Code you can recognise it inside the container: `ssh-add -l` lists a key, `echo "$SSH_AUTH_SOCK"` prints a path, `git config --show-origin --get-all credential.helper` names a helper, or `git config --global user.email` shows your own address. For a fork you do not trust, use a clean client environment with its own Git configuration, no SSH agent or credential helper, no provider keys in the environment, and no dotfiles or account integrations. See [sharing Git credentials](https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials).
+An editor can share your Git credentials and SSH agent with the container. The repository configuration cannot prevent that. In VS Code you can recognise it inside the container: `echo "$SSH_AUTH_SOCK"` prints a path, `git config --show-origin --get-all credential.helper` names a helper, or `git config --global user.email` shows your own address. For a fork you do not trust, use a clean client environment with its own Git configuration, no SSH agent or credential helper, no provider keys in the environment, and no dotfiles or account integrations. See [sharing Git credentials](https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials).
+
+A path in `SSH_AUTH_SOCK` means your agent is forwarded even when it holds no key: a key you add later can be used from the container. VS Code forwards the agent whenever its own environment has a non-empty `SSH_AUTH_SOCK`, and on macOS the system sets one for every application. To turn forwarding off, quit VS Code completely, then start it from a terminal with the variable set to empty:
+
+```sh
+SSH_AUTH_SOCK= code .
+```
+
+Reopen in the container and run `echo "$SSH_AUTH_SOCK"` again. If it still prints a path, use the credential-free route below. Forwarding of Git configuration and credentials is separate: set `dev.containers.copyGitConfig` and `dev.containers.dockerCredentialHelper` to `false` and `dev.containers.gitCredentialHelperConfigLocation` to `none` in your user settings.
 
 ## Docker
 
 - **Linux:** Docker Engine, with your user allowed to run `docker`.
 - **macOS:** Docker Desktop.
 - **Windows:** Docker Desktop with the WSL2 backend. Clone inside the WSL2 file system.
+
+The image build needs BuildKit: `docker buildx version` must succeed with the configuration the client uses. Docker Desktop includes it; on Linux, install the Buildx plugin with Docker Engine. Without it the client falls back to the legacy builder and the build stops with `TARGETPLATFORM is empty`.
 
 ## Clone
 
@@ -39,11 +49,18 @@ In the editor, run `bun run verify` in the container's terminal.
 To check a change without an editor and its integrations, run the two CLI commands above from a shell that has no agent or credential, with isolated client configuration:
 
 ```sh
-env -u SSH_AUTH_SOCK GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$(mktemp -d)" \
+config="$(mktemp -d)"
+mkdir "$config/cli-plugins"
+if [ -e "$HOME/.docker/cli-plugins/docker-buildx" ]; then
+  ln -s "$HOME/.docker/cli-plugins/docker-buildx" "$config/cli-plugins/docker-buildx"
+fi
+env -u SSH_AUTH_SOCK GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$config" \
   npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
-env -u SSH_AUTH_SOCK GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$(mktemp -d)" \
+env -u SSH_AUTH_SOCK GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$config" \
   npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bun run verify
 ```
+
+The link keeps the Buildx plugin visible where it is installed in your own Docker configuration, as Docker Desktop on macOS does.
 
 With an empty Docker configuration the client forgets your context. If it then cannot reach Docker (usual on macOS), also set `DOCKER_HOST` to the endpoint that `docker context ls` shows for your current context.
 

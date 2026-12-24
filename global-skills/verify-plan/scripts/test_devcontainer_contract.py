@@ -201,6 +201,18 @@ class InputsAndLockTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown TOOLCHAIN_MODE: update", result.stderr)
 
+    def test_bootstrap_names_buildkit_when_the_platform_is_empty(self) -> None:
+        # The legacy Docker builder leaves TARGETPLATFORM empty.
+        result = subprocess.run(
+            ["bash", str(BASE / "install-toolchain.sh"), "locked", ""],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("TARGETPLATFORM is empty; build with BuildKit", result.stderr)
+
 
 class CommandLineTest(TemporaryCase):
     def run_script(self, *argv: str) -> subprocess.CompletedProcess:
