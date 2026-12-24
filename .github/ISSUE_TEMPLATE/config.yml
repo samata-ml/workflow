@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ideas and questions
+    url: https://github.com/orgs/samata-ml/discussions/categories/ideas
+    about: Share an idea or ask a question in the organisation Discussions. Open an issue only for a bug or an agreed proposal.
