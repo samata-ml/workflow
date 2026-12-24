@@ -54,6 +54,14 @@ How each client locates skills, through a home override or its own configuration
 - Claude Code: the real `HOME`, with `CLAUDE_CONFIG_DIR="$profile/.claude"`.
 - Codex: `HOME="$profile"`, with `CODEX_HOME="$profile/.codex"`.
 
+A Claude Code signed in with a claude.ai account syncs the account's skills and plugins into the profile at session start. Give a hub profile the two keys that turn this off, by adding them to the JSON object in `$profile/.claude/settings.json`:
+
+```json
+{ "syncClaudeAiPlugins": false, "syncClaudeAiSkills": false }
+```
+
+In a hub profile `$profile/.claude/skills` is a link to `$profile/.agents/skills`, so skills synced by Claude Code also reach the directory that Codex reads. Remove any `skills/synced/` or `plugins/synced/` that an earlier session wrote. [Account sync](consumer-adoption.md#account-sync) has the sources.
+
 ## After the clone-local install
 
 Adopting repositories use the [clone-local workflow install](consumer-adoption.md#clone-local-workflow-install): `install_workflow.py` builds the profile in the clone's `.workflow/profile/`, and `session` sets each [client's variables](consumer-adoption.md#client-environment) to point into it. Adopters use the installer. This hub keeps `scripts/dev/profile-skills.py`, because its sessions use the skills of the clone they work in.

@@ -57,6 +57,11 @@ CLIENT_ENVIRONMENTS = {
 }
 # The directories that hold each client's sign-in and state. install never removes them.
 CLIENT_DIRECTORIES = (".claude", ".codex")
+# Each client's own skill directory in the profile.
+SKILL_DIRECTORIES = {"claude-code": ".claude/skills", "codex": ".agents/skills"}
+# Claude Code's documented opt-out from claude.ai account and organisation sync. It honours
+# these from the user settings file, which is the profile's, and not from a project's.
+SYNC_SETTINGS = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
 # The reviewer guard's rules, reproduced in docs/consumer-adoption.md. A path is guarded when
 # any component begins with "." (G1), when its last component is one of the instruction file
 # names, ignoring case (G2), or when it is the lock or the installer copy (G3).
@@ -465,10 +470,12 @@ def profile_links(clone: Clone, lock: dict) -> dict[Path, Path]:
     """Return every managed link of the profile with its absolute target."""
     installed = clone.workflow / "bundle" / lock["commit"]
     profile = clone.profile
-    shared = profile / ".agents" / "skills"
-    links = {shared / name: installed / "global-skills" / name for name in lock["skills"]}
-    links[profile / ".claude" / "skills"] = shared
-    links[profile / ".gemini" / "config" / "skills"] = shared
+    links = {
+        profile / directory / name: installed / "global-skills" / name
+        for directory in SKILL_DIRECTORIES.values()
+        for name in lock["skills"]
+    }
+    links[profile / ".gemini" / "config" / "skills"] = profile / SKILL_DIRECTORIES["codex"]
     links[profile / ".claude" / "agents" / "codebase-scout.md"] = installed / SCOUT
     return links
 
@@ -491,9 +498,15 @@ def install(clone: Clone, lock: dict, digest: str, files: dict) -> None:
     ]
     if invalid:
         raise Refused(f"profile paths exist and are not real directories: {invalid}")
+    skills = [clone.profile / name for name in SKILL_DIRECTORIES.values()]
+    own, shared = skills
+    # Earlier installs linked Claude Code's skill directory to the shared one.
+    earlier = own.is_symlink() and own.readlink() == shared
+    if not earlier and (own.is_symlink() or (own.exists() and not own.is_dir())):
+        raise Refused(f"profile paths exist and are not real directories: {[str(own)]}")
     links = profile_links(clone, lock)
-    shared = clone.profile / ".agents" / "skills"
-    for name in [*links, shared / "any"]:
+    settings = clone.profile / ".claude" / "settings.json"
+    for name in [*links, shared / "any", settings]:
         clone.confine(name)
     conflicts = [str(name) for name in links if name.exists() and not name.is_symlink()]
     if conflicts:
@@ -520,15 +533,20 @@ def install(clone: Clone, lock: dict, digest: str, files: dict) -> None:
     if retired.exists():
         shutil.rmtree(retired)
 
-    for directory in directories:
+    if earlier:
+        own.unlink()
+    for directory in [*directories, *skills]:
         directory.mkdir(parents=True, exist_ok=True)
     for name, target in links.items():
         name.parent.mkdir(parents=True, exist_ok=True)
         replace_link(name, target)
-    for name in shared.iterdir():
-        # A managed link points into the install; anything else there is the operator's.
+    for name in [entry for directory in skills for entry in directory.iterdir()]:
+        # A managed link points into the install. install deletes nothing else there, and
+        # session refuses until whatever else there is has been removed.
         if name not in links and name.is_symlink() and name.readlink().is_relative_to(bundles):
             name.unlink()
+    if not os.path.lexists(settings):
+        write_atomically(settings, (json.dumps(SYNC_SETTINGS) + "\n").encode("utf-8"), 0o644)
 
     launcher = clone.confine(clone.launcher)
     launcher.parent.mkdir(parents=True, exist_ok=True)
@@ -562,6 +580,43 @@ def check_state(clone: Clone, lock: dict, digest: str, advice: str) -> None:
     ]
     if differences:
         raise Refused(f"the install does not match the lock ({'; '.join(differences)}); {advice}")
+
+
+# Skill directory check
+
+
+def check_skill_directory(clone: Clone, client: str, lock: dict) -> None:
+    """Refuse when the client would load skills or plugins that install did not put there."""
+    directory = clone.profile / SKILL_DIRECTORIES[client]
+    installed = clone.workflow / "bundle" / lock["commit"] / "global-skills"
+    managed = {name: installed / name for name in lock["skills"]}
+    found = []
+    if directory.is_symlink() or not directory.is_dir():
+        found.append((directory, "is not a real directory; move it away and run install"))
+    else:
+        found += [
+            (entry, "is not a link that install manages; remove it")
+            for entry in sorted(directory.iterdir())
+            if not (entry.is_symlink() and entry.readlink() == managed.get(entry.name))
+        ]
+    if client == "claude-code":
+        plugins = clone.profile / ".claude" / "plugins" / "synced"
+        if os.path.lexists(plugins):
+            found.append((plugins, "holds plugins synced from claude.ai; remove it"))
+        settings = clone.profile / ".claude" / "settings.json"
+        try:
+            value = json.loads(settings.read_bytes())
+        except (OSError, ValueError):
+            value = None
+        if not isinstance(value, dict) or any(
+            value.get(key) is not expected for key, expected in SYNC_SETTINGS.items()
+        ):
+            keys = json.dumps(SYNC_SETTINGS)[1:-1]
+            advice = f"add {keys} to its JSON object, or remove the file and run install"
+            found.append((settings, f"does not turn claude.ai sync off; {advice}"))
+    if found:
+        listing = "\n".join(f"  {path} {reason}" for path, reason in found)
+        raise Refused(f"the {client} profile is not as installed:\n{listing}")
 
 
 # Reviewer guard
@@ -664,8 +719,8 @@ def guard(clone: Clone, trusted: str, reviewed: str) -> None:
         raise Refused(f"reviewer session refused:\n{listing}")
 
 
-def check_launcher(clone: Clone, script: Path, trusted: str) -> None:
-    """Refuse unless the running script is the installed launcher matching the trusted lock."""
+def check_launcher(clone: Clone, script: Path, trusted: str) -> dict:
+    """Return the trusted lock, if the running script is the installed launcher matching it."""
     command = (
         f"python3 {clone.launcher} session --role reviewer --client <client> "
         "--reviewed-ref <branch> -- <client command>"
@@ -693,6 +748,7 @@ def check_launcher(clone: Clone, script: Path, trusted: str) -> None:
     except Usage as error:
         raise Refused(f"the trusted ref's lock is invalid: {error}") from error
     check_state(clone, lock, sha256(blob.stdout), advice)
+    return lock
 
 
 # Command line
@@ -730,8 +786,9 @@ def start_session(clone: Clone, args, client: list[str], trusted: str, script: P
     else:
         reviewed = resolve_commit(clone.worktree, args.reviewed_ref)
         clone.check_workflow_directory(trusted)
-        check_launcher(clone, script, trusted)
+        lock = check_launcher(clone, script, trusted)
         guard(clone, trusted, reviewed)
+    check_skill_directory(clone, args.client, lock)
     sys.stdout.flush()
     sys.stderr.flush()
     os.execvpe(client[0], client, client_environment(args.client, clone.profile))

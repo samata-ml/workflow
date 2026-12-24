@@ -49,6 +49,8 @@ Links in installed skills that leave the bundle point at the reviewed commit on 
 
 **Author sessions** run only on maintainer branches. They need the install to match the worktree's lock, so run `install` again after the lock changes.
 
+Every session, in either role, starts only when the [skill directory check](#skill-directory-check) passes.
+
 **Reviewer sessions** start only through the trusted launcher that `install` copied from the verified bundle. Run it from the reviewer's session worktree, and never run anything from the reviewed workspace, including its `scripts/dev/install-workflow.py`. `<primary>` is the primary checkout's absolute path, and `--reviewed-ref` names the branch the session will `git:sync` onto (`HEAD` when the worktree is already at the commit under review).
 
 | Client      | Author                                                                                         | Reviewer                                                                                                                                |
@@ -71,6 +73,24 @@ Antigravity is unsupported for clone-local sessions, because the certification m
 
 Claude Code keeps your real `HOME`, because it finds its macOS keychain sign-in through it. Codex gets the profile as `HOME`, because it reads user skills from `$HOME/.agents/skills`, which `CODEX_HOME` does not move, and no documented Codex setting turns that directory off.
 
+### Account sync
+
+Claude Code signed in with a claude.ai account downloads the account's and organisation's skills into `skills/synced/` ([skills](https://code.claude.com/docs/en/skills), "Skills synced from claude.ai") and plugins into `plugins/synced/` ([plugin loading](https://code.claude.com/docs/en/plugins/loading), "Plugins synced from claude.ai") of its configuration directory at session start. These come from your account, not from a reviewed commit.
+
+`install` turns both off by creating `.workflow/profile/.claude/settings.json` as `{"syncClaudeAiPlugins": false, "syncClaudeAiSkills": false}`. That is the profile's user settings file. Claude Code honours the two keys there and ignores them in a project's `.claude/settings.json`, so a reviewed branch cannot turn sync back on ([settings](https://code.claude.com/docs/en/settings), exceptions to managed settings precedence). `install` never rewrites an existing file, so your other settings stay.
+
+Unset the variable `CLAUDE_CODE_SYNC_SKILLS` before `session` if your shell sets it. `session` passes it through, and whether it takes precedence over the setting is not documented.
+
+### Skill directory check
+
+Claude Code reads the profile's skills from `.claude/skills/` and Codex from `.agents/skills/`. They are two directories, so what one client writes does not reach the other. After its other checks, `session` refuses, naming every offending path, when:
+
+- the client's skill directory holds anything but the links that `install` manages. A `synced/` or `.trash/` directory, a `.DS_Store` file, a link you added or a link pointing elsewhere each count;
+- for `claude-code`, `.workflow/profile/.claude/plugins/synced/` exists;
+- for `claude-code`, `.workflow/profile/.claude/settings.json` is missing, is not a JSON object or does not hold both sync keys as `false`.
+
+Neither `install` nor `session` deletes anything a client or you wrote. Remove or move the named path and start again. Turning sync off can move skills synced earlier into a `.trash/` directory, which you remove the same way. For a `settings.json` without the keys, add `"syncClaudeAiPlugins": false` and `"syncClaudeAiSkills": false` to its object, or remove the file and run `install`. The check runs at launch, so anything written during a session is reported at the next one.
+
 ### Paths outside the profile
 
 Each client still reads some user-level or system-level paths that the profile does not replace.
@@ -80,6 +100,7 @@ Each client still reads some user-level or system-level paths that the profile d
 - Moved into the profile by `CLAUDE_CONFIG_DIR`, so their real-home copies are not read: user settings and their hooks, plugins and session history ([environment variables](https://code.claude.com/docs/en/env-vars): "All settings, session history, and plugins are stored under this path"), the `.claude.json` file that holds user-scope MCP servers ([the `.claude` directory](https://code.claude.com/docs/en/claude-directory)), your user `CLAUDE.md` and `rules/` ([memory](https://code.claude.com/docs/en/memory)) and credentials, whose keychain entry is keyed to the configuration directory ([authentication](https://code.claude.com/docs/en/authentication)). To check it, confirm that the profile holds its own `.claude.json`, separate from the one in your home.
 - Not documented either way: `~/.claude/skills`, `~/.claude/agents`, `~/.claude/commands` and `~/.agents/skills`. [Client certification](#client-certification) checks them with a uniquely named sentinel skill, agent and command at those places, none of which may appear in the session. A Claude Code 2.1.357 session with the real `HOME` and `CLAUDE_CONFIG_DIR` set loaded the profile's `create-plan` while `~/.claude/skills` linked to another copy of it.
 - Read from outside your home, or only written: managed settings, `managed-mcp.json` and the managed instruction file in `/Library/Application Support/ClaudeCode/` on macOS or the platform's system directory ([managed settings](https://code.claude.com/docs/en/managed-settings)), `~/.config/anthropic` sign-in profiles and your own credential variables such as `ANTHROPIC_API_KEY` ([authentication](https://code.claude.com/docs/en/authentication)), and `~/.claude/child-logs/`, which is written there and never loaded as configuration ([the `.claude` directory](https://code.claude.com/docs/en/claude-directory)).
+- From your account: skills and plugins synced from claude.ai into `skills/synced/` and `plugins/synced/`. [Account sync](#account-sync) turns this off and the [skill directory check](#skill-directory-check) checks it at every launch. An administrator's managed `syncClaudeAiSkills: true` does not override the profile's `false` ([settings](https://code.claude.com/docs/en/settings)).
 - Above the working directory: `CLAUDE.md` and `CLAUDE.local.md` in every ancestor directory ([memory](https://code.claude.com/docs/en/memory)). When the clone lies under your home, the home's own `CLAUDE.md` loads; `/memory` shows it.
 
 **Codex**
@@ -121,7 +142,7 @@ The guard checks once, at launch, and protects only configuration loaded from th
 - files that trusted configuration names by reference (`@` imports, hook and MCP server commands, formatter configuration that `.githooks/pre-commit` reads). Keep them in guarded locations, such as `.claude/hooks/`.
 - the reviewed branch's code that the reviewer runs on purpose, which runs under the trusted sandbox policy.
 - directories above the primary checkout, and targets of unguarded symlinks of the trusted tree that lie outside the repository.
-- client configuration outside the workspace that the profile does not replace ([paths outside the profile](#paths-outside-the-profile)): each client's system-level managed settings and policies, Claude Code's `~/.config/anthropic` sign-in profiles and your own credential variables, and your home's `CLAUDE.md` or `CLAUDE.local.md` when the clone lies under it. You or your administrator control these, and they never come from reviewed commits.
+- client configuration outside the workspace that the profile does not replace ([paths outside the profile](#paths-outside-the-profile)): each client's system-level managed settings and policies, skills that your organisation manages and delivers by another route than claude.ai sync, Claude Code's `~/.config/anthropic` sign-in profiles and your own credential variables, and your home's `CLAUDE.md` or `CLAUDE.local.md` when the clone lies under it. You or your administrator control these, and they never come from reviewed commits.
 
 Running any other script from an unreviewed branch is outside this trust model.
 
@@ -141,11 +162,26 @@ A client is supported only after both [supported client checks](isolated-session
 | Codex       | 0.180.0-alpha.5.1, bundled in the VS Code extension | PASS as author and reviewer. Its launch environment is unchanged when `CODEX_HOME` is not inherited, so this stands. |
 | Antigravity | Not recorded                                        | Unsupported: no command-line launcher on that machine.                                                               |
 
-**Round 2**, for Claude Code on the launcher that sets `CLAUDE_CONFIG_DIR`: run by the maintainer from a plain terminal, in an adopter clone rebuilt from the branch head, through `session --client claude-code` as author and as reviewer. It passes when both supported client checks pass and no sentinel skill, agent or command placed in `~/.claude/skills`, `~/.claude/agents`, `~/.claude/commands` or `~/.agents/skills` appears in the session.
+**Round 2**, by the maintainer on 2026-12-24, with an adopter clone built from `ef0cd45`:
+
+| Client      | Version | Result                                                                                                                 |
+| ----------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | 2.1.358 | FAIL: account skills synced into the profile's `.claude/skills`, which linked to the skill directory that Codex reads. |
+
+Sign-in, a reply, the four real-home sentinels (skill, agent, command and user `CLAUDE.md`) and the six skill links passed. `/agents` no longer lists subagents in that version, so its result was no evidence.
+
+**Round 3**, on separate skill directories with account sync turned off: run by the maintainer from a plain terminal, in an adopter clone rebuilt from the branch head, for Claude Code and Codex, each through `session --client <client>` as author and as reviewer. Codex is checked again because round 1 predates account sync and its skill directory handling and launch checks have changed. It passes when, for each client:
+
+- sign-in and a reply work;
+- no real-home sentinel (skill, agent, command or user `CLAUDE.md`) appears;
+- after each session, the client's skill directory lists exactly the six managed links, and the profile has no `skills/synced/` or `plugins/synced/` (checked on the file system, not by asking the model);
+- for Claude Code, `/skills` shows no `claude.ai sync` group, and a prompt to start the `codebase-scout` subagent on a one-file read runs it, with that subagent type recorded in the transcript under `.workflow/profile/.claude/projects/`;
+- for Codex, `/skills` lists the lifecycle skills and no account skill.
 
 | Client      | Version      | Result  |
 | ----------- | ------------ | ------- |
 | Claude Code | Not recorded | Pending |
+| Codex       | Not recorded | Pending |
 
 ## 2. `package.json` scripts and test baseline
 

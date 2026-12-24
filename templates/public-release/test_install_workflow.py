@@ -56,6 +56,8 @@ OUTSIDE_PROFILE = (
     "/etc/codex/managed_config.toml",
     "/etc/codex/skills",
     "com.openai.codex",
+    "skills/synced/",
+    "plugins/synced/",
 )
 COSIGN = b"#!/bin/sh\nexit 1\n"
 RELEASES = "https://github.com/samata-ml/workflow/releases/download/"
@@ -307,6 +309,8 @@ class InstallTests(AdopterCase):
         self.install()
         bundle = self.workflow / "bundle" / self.first.commit
         shared = self.profile / ".agents" / "skills"
+        own = self.profile / ".claude" / "skills"
+        self.assertTrue(own.is_dir() and not own.is_symlink())
         links = {
             path.relative_to(self.profile).as_posix(): Path(os.readlink(path))
             for path in self.profile.rglob("*")
@@ -317,13 +321,18 @@ class InstallTests(AdopterCase):
             {
                 ".agents/skills/alpha": bundle / "global-skills/alpha",
                 ".agents/skills/beta": bundle / "global-skills/beta",
-                ".claude/skills": shared,
+                ".claude/skills/alpha": bundle / "global-skills/alpha",
+                ".claude/skills/beta": bundle / "global-skills/beta",
                 ".gemini/config/skills": shared,
                 ".claude/agents/codebase-scout.md": bundle / "subagents/codebase-scout.md",
             },
         )
         files = [p for p in self.profile.rglob("*") if p.is_file() and not p.is_symlink()]
-        self.assertEqual(files, [])
+        self.assertEqual(files, [self.profile / ".claude/settings.json"])
+        self.assertEqual(
+            json.loads(files[0].read_bytes()),
+            {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False},
+        )
         for name in (".claude", ".codex"):
             directory = self.profile / name
             self.assertTrue(directory.is_dir() and not directory.is_symlink(), name)
@@ -471,6 +480,12 @@ class InstallTests(AdopterCase):
         first = self.snapshot()
         self.install()
         self.assertEqual(self.snapshot(), first)
+        # An existing settings file is the client's and the operator's to change.
+        settings = self.profile / ".claude/settings.json"
+        settings.write_text('{"theme": "dark"}', encoding="utf-8")
+        self.install()
+        self.assertEqual(settings.read_text(encoding="utf-8"), '{"theme": "dark"}')
+        first = self.snapshot()
 
         self.set_lock(self.second.lock())
         save(self.repo)
@@ -479,6 +494,8 @@ class InstallTests(AdopterCase):
         self.assertEqual(self.clone_state(), state)
         second = self.snapshot()
         self.assertNotIn("profile/.agents/skills/beta", second)
+        self.assertNotIn("profile/.claude/skills/beta", second)
+        self.assertIn(self.second.commit, second["profile/.claude/skills/alpha"])
         self.assertIn("profile/.agents/skills/domain", second)
         self.assertIn(self.second.commit, second["profile/.agents/skills/alpha"])
 
@@ -501,6 +518,35 @@ class InstallTests(AdopterCase):
         self.assertEqual(code, 1)
         self.assertIn("are not links", err)
         self.assertFalse((self.workflow / "bundle").exists())
+
+    def test_an_earlier_shared_claude_skills_link_becomes_a_directory(self):
+        self.install()
+        own = self.profile / ".claude/skills"
+        shutil.rmtree(own)
+        own.symlink_to(self.profile / ".agents/skills")
+        self.install()
+        self.assertTrue(own.is_dir() and not own.is_symlink())
+        self.assertEqual(sorted(path.name for path in own.iterdir()), ["alpha", "beta"])
+        for name in ("alpha", "beta"):
+            self.assertTrue((self.profile / ".agents/skills" / name).is_symlink(), name)
+
+    def test_a_claude_skill_directory_that_install_did_not_make_is_refused(self):
+        other = self.workflow / "other"
+        other.mkdir(parents=True)
+        path = self.profile / ".claude/skills"
+        path.parent.mkdir(parents=True)
+        for label, make in (
+            ("file", lambda: path.write_text("mine\n", encoding="utf-8")),
+            ("link", lambda: path.symlink_to(other)),
+        ):
+            with self.subTest(label):
+                make()
+                code, _, err = self.run_main("install")
+                self.assertEqual(code, 1, err)
+                self.assertIn(str(path), err)
+                self.assertFalse((self.workflow / "bundle").exists())
+                self.assertEqual(list(other.iterdir()), [])
+                path.unlink()
 
     def test_a_client_directory_that_is_not_a_real_directory_is_refused(self):
         other = self.workflow / "other"
@@ -648,6 +694,104 @@ class TrustedLauncherTests(AdopterCase):
         git(self.repo, "rm", "--quiet", LOCK)
         save(self.repo)
         self.assertRefuses(self.reviewer(linked), "does not track")
+
+
+class SkillDirectoryTests(AdopterCase):
+    def setUp(self):
+        super().setUp()
+        self.install()
+        self.linked = self.worktree()
+        self.claude = self.profile / ".claude"
+        self.settings = self.claude / "settings.json"
+
+    def assertBothRolesRefuse(self, client: str, path: Path) -> None:
+        for result in (
+            self.session(self.linked, "--role", "author", name=client),
+            self.reviewer(self.linked, name=client),
+        ):
+            self.assertRefuses(result, str(path))
+
+    def assertBothRolesStart(self, client: str) -> None:
+        self.assertStarts(self.session(self.linked, "--role", "author", name=client), client)
+        self.assertStarts(self.reviewer(self.linked, name=client), client)
+
+    def test_anything_but_a_managed_link_in_a_skill_directory_is_refused(self):
+        for client, directory in (("claude-code", ".claude"), ("codex", ".agents")):
+            skills = self.profile / directory / "skills"
+            installed = self.workflow / "bundle" / self.first.commit / "global-skills"
+            for name, target in (
+                ("synced", None),
+                (".DS_Store", ""),
+                ("outside", self.repo / "docs"),
+                ("alias", installed / "alpha"),
+            ):
+                with self.subTest(client=client, name=name):
+                    path = skills / name
+                    if target is None:
+                        path.mkdir()
+                    elif target:
+                        path.symlink_to(target)
+                    else:
+                        path.write_text("x\n", encoding="utf-8")
+                    self.assertBothRolesRefuse(client, path)
+                    self.install()
+                    # install prunes a link into its own bundles and deletes nothing else.
+                    pruned = name == "alias"
+                    self.assertEqual(os.path.lexists(path), not pruned)
+                    if pruned:
+                        continue
+                    if target is None:
+                        path.rmdir()
+                    else:
+                        path.unlink()
+            with self.subTest(client=client, name="retargeted"):
+                (skills / "alpha").unlink()
+                (skills / "alpha").symlink_to(installed / "beta")
+                self.assertBothRolesRefuse(client, skills / "alpha")
+                self.install()
+            self.assertBothRolesStart(client)
+
+    def test_synced_plugins_and_a_missing_opt_out_refuse_claude_code(self):
+        synced = self.claude / "plugins/synced"
+        synced.mkdir(parents=True)
+        self.assertBothRolesRefuse("claude-code", synced)
+        self.assertBothRolesStart("codex")
+        self.install()
+        self.assertTrue(synced.is_dir())
+        synced.rmdir()
+
+        both = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
+        for label, text in (
+            ("malformed", "{"),
+            ("not an object", "[]"),
+            ("no keys", "{}"),
+            ("one key", '{"syncClaudeAiSkills": false}'),
+            ("skills on", json.dumps(both | {"syncClaudeAiSkills": True})),
+            ("plugins on", json.dumps(both | {"syncClaudeAiPlugins": True})),
+            ("not a boolean", json.dumps(both | {"syncClaudeAiSkills": 0})),
+        ):
+            with self.subTest(label):
+                self.settings.write_text(text, encoding="utf-8")
+                self.assertBothRolesRefuse("claude-code", self.settings)
+                self.install()
+                self.assertEqual(self.settings.read_text(encoding="utf-8"), text)
+        with self.subTest("missing"):
+            self.settings.unlink()
+            self.assertBothRolesRefuse("claude-code", self.settings)
+        self.settings.write_text(json.dumps(both | {"theme": "dark"}), encoding="utf-8")
+        self.assertBothRolesStart("claude-code")
+
+    def test_a_skill_directory_replaced_by_a_link_is_refused(self):
+        own = self.claude / "skills"
+        shutil.rmtree(own)
+        own.symlink_to(self.profile / ".agents/skills")
+        self.assertBothRolesRefuse("claude-code", own)
+
+    def test_content_in_the_claude_skill_directory_does_not_reach_codex(self):
+        write(self.claude, "skills/synced/org/docs/SKILL.md", "# docs\n")
+        self.assertFalse((self.profile / ".agents/skills/synced").exists())
+        self.assertBothRolesRefuse("claude-code", self.claude / "skills/synced")
+        self.assertBothRolesStart("codex")
 
 
 class GuardTests(AdopterCase):
