@@ -1,6 +1,6 @@
 # Dev Container migration
 
-**Status:** ready | **Updated:** 2026-12-24T19:52:50Z
+**Status:** ready | **Updated:** 2026-12-24T21:04:18Z
 **Authors:** Codex (GPT-6), Codex (gpt-6.2-sol), Claude Code (Claude Sonnet 5.5), Claude Code (claude-opus-5-5) | **Created:** 2026-11-28T15:22:43Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-23T20:24:22Z | **Verification:** approved
 **Verified hash:** sha256:5be478c11e3336c29a0e4092e65cb50a774cf4596de88de5c29e3f1fed1e1e63
@@ -160,11 +160,11 @@
 - **Must not touch:** `.github/workflows/verify.yml`, `.github/workflows/static-checks.yml`, `.github/pr-evidence.json`, `templates/github/`, `specification/plans/archive/`
 - **Implementation:** Provide the two starters and a fixture in `templates/devcontainer/fixtures/` that renders a spoke with an exact OCI index digest and its own dummy repo-local verification. Exercise the base and an example thin child Dockerfile by digest. Use a separate synthetic governance checkout built from its own copied recipe. Give the following adoption checklist to sibling owners. Use web-ml's registered verification for Zig and Emscripten WASM with a repo-owned overlay. Keep Samata's locked browser and app checks with a repo-owned overlay, including its existing Firefox/WebKit lanes, and consume only pinned public web-ml packages and contracts. For datasets, start from the common base and lock the Python environment and valid/invalid metadata check in the adopting repo. Governance builds locally, supplies its own policy-generation checks and publishes before the hub. Each maintainer reviews and lands their configuration separately, with a native fallback and evidence for each architecture they claim. In the workflow, each architecture job saves its `workflow-fixture-base` image with `docker save` and uploads it as `base-image-<arch>` (`actions/upload-artifact` pinned by SHA, `retention-days: 1`); add `devcontainer-adoption` on `ubuntu-24.04` with `needs` on both, which downloads both artifacts (`actions/download-artifact` pinned by SHA), starts a disposable registry from a digest-pinned image bound to `127.0.0.1`, and runs the Registry and governance fixture below.
 - **Acceptance criteria:**
-  - [ ] In `devcontainer-adoption` at a head that contains T4, the disposable registry serves a two-platform OCI index assembled from the two natively built images, and `docker buildx imagetools inspect` lists `linux/amd64` and `linux/arm64`. The rendered spoke starts by the exact index digest with an empty credential store. A missing digest fails to pull. A floating or unresolved reference fails validation (also covered hermetically by the contract test). The governance starter verifies in a separate clone with the registry stopped.
-  - [ ] Reverting a fixture adopter's pin change restores the previously reviewed image, and the fixture still verifies. Workspace commits survive rebuild. The adoption guide explains how the V1 adoption change updates or restores the image, bundle and source pins together.
-  - [ ] The guide identifies each adopter's setup and verification ownership and the destination for its adoption evidence. It tells maintainers to validate independently in each adopting repo before advertising support. The hub fixture needs neither a sibling checkout nor access to a sibling's unpublished code.
+  - [x] In `devcontainer-adoption` at a head that contains T4, the disposable registry serves a two-platform OCI index assembled from the two natively built images, and `docker buildx imagetools inspect` lists `linux/amd64` and `linux/arm64`. The rendered spoke starts by the exact index digest with an empty credential store. A missing digest fails to pull. A floating or unresolved reference fails validation (also covered hermetically by the contract test). The governance starter verifies in a separate clone with the registry stopped.
+  - [x] Reverting a fixture adopter's pin change restores the previously reviewed image, and the fixture still verifies. Workspace commits survive rebuild. The adoption guide explains how the V1 adoption change updates or restores the image, bundle and source pins together.
+  - [x] The guide identifies each adopter's setup and verification ownership and the destination for its adoption evidence. It tells maintainers to validate independently in each adopting repo before advertising support. The hub fixture needs neither a sibling checkout nor access to a sibling's unpublished code.
 - **Verification:** `bun run verify` and `bun run plans:check`. Hosted `devcontainer-adoption` evidence as below.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-24T21:04:18Z)
 
 ### T5 — Record the release evidence and handoff
 
