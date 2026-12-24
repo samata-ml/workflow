@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""Opt-in SSH access to a Dev Container for one ordinary clone, on this machine only.
+
+    desktop up --workspace CLONE --public-key FILE [--port PORT] [--persist-account-state]
+    desktop down --workspace CLONE
+
+`up` builds the locked base and its SSH derivative from this checkout, starts a container
+that listens on 127.0.0.1 only and prints the host-key fingerprint and SSH alias. `down`
+removes that container and its network; volumes and the clone are kept. Exit codes:
+0 success, 1 refusal or failure, 2 usage error. See docs/desktop-agents.md.
+"""
+
+import argparse
+import base64
+import binascii
+import errno
+import hashlib
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE_IMAGE = "workflow-desktop-base"
+DEFAULT_PORT = 42201
+CONTAINER_PORT = "2222/tcp"
+BUILD_TIMEOUT = 1800
+TIMEOUT = 120
+READY_ATTEMPTS = 30
+PROBE = 'exec 3<>"/dev/tcp/$(hostname -i)/2222"'
+# The daemon's startup and user switch: host key and terminal ownership, changing to the
+# session user, privilege separation, signalling its own children and the audit record.
+CAPABILITIES = ("AUDIT_WRITE", "CHOWN", "KILL", "SETGID", "SETUID", "SYS_CHROOT")
+KEY_TYPES = (
+    "ssh-ed25519",
+    "ssh-rsa",
+    "ecdsa-sha2-nistp256",
+    "ecdsa-sha2-nistp384",
+    "ecdsa-sha2-nistp521",
+    "sk-ssh-ed25519@openssh.com",
+    "sk-ecdsa-sha2-nistp256@openssh.com",
+)
+
+
+class Refused(Exception):
+    pass
+
+
+class Interrupted(BaseException):
+    pass
+
+
+def docker(*argv: str, timeout: int | None = None, check: bool = True, quiet: bool = True):
+    """Run one Docker command with a timeout. quiet=False streams its output to stderr."""
+    command = ["docker", *argv]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE if quiet else 2,
+            stderr=subprocess.PIPE if quiet else None,
+            text=True,
+            timeout=TIMEOUT if timeout is None else timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise Refused(f"docker {argv[0]} timed out") from None
+    except OSError as exc:
+        raise Refused(f"cannot run docker: {exc}") from None
+    if check and result.returncode != 0:
+        detail = (result.stderr or "").strip()
+        raise Refused(f"docker {argv[0]} failed (exit {result.returncode}) {detail}".rstrip())
+    return result
+
+
+def exists(kind: str, name: str) -> bool:
+    return docker(kind, "inspect", name, check=False).returncode == 0
+
+
+def preflight() -> None:
+    """Refuse an old Python, a remote daemon or an Engine older than 28."""
+    if sys.version_info < (3, 11):
+        raise Refused("Python 3.11 or newer is required")
+    host = os.environ.get("DOCKER_HOST", "")
+    if not host:
+        host = docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}").stdout
+    if not host.strip().startswith(("unix://", "npipe://")):
+        raise Refused(f"only a local Docker daemon is supported, not '{host.strip()}'")
+    version = docker("version", "--format", "{{.Server.Version}}").stdout.strip()
+    major = re.match(r"(\d+)\.", version)
+    if not major or int(major.group(1)) < 28:
+        raise Refused(f"Docker Engine 28 or newer is required, found '{version}'")
+
+
+def clone_path(value: str) -> Path:
+    """The resolved path of an ordinary clone that is safe to mount."""
+    path = Path(value).expanduser().resolve()
+    if not (path / ".git").is_dir():
+        raise Refused(f"{path} is not an ordinary clone (a .git directory is required)")
+    home = Path.home().resolve()
+    if path == home or path in home.parents:
+        raise Refused(f"refusing to mount {path}: it is or contains your home directory")
+    if "," in str(path):
+        raise Refused(f"refusing {path}: a comma cannot be used in a mount")
+    return path
+
+
+def names(workspace: Path) -> dict[str, str]:
+    slug = hashlib.sha256(str(workspace).encode()).hexdigest()[:12]
+    stem = f"workflow-desktop-{slug}"
+    folder = re.sub(r"[^A-Za-z0-9_.-]", "-", workspace.name)
+    return {
+        "container": stem,
+        "network": f"{stem}-net",
+        "hostkey": f"{stem}-hostkey",
+        "home": f"{stem}-home",
+        "image": f"{stem}:local",
+        "alias": f"dc-{folder}",
+        "mount": f"/workspaces/{folder}",
+    }
+
+
+def public_key(value: str) -> str:
+    """The type and body of one OpenSSH public key; comments and options are dropped."""
+    try:
+        lines = Path(value).read_text(encoding="ascii").split("\n")
+    except (OSError, UnicodeError) as exc:
+        raise Refused(f"cannot read the public key {value}: {exc}") from None
+    lines = [line.strip() for line in lines if line.strip()]
+    fields = lines[0].split() if len(lines) == 1 else []
+    if len(fields) >= 2 and fields[0] in KEY_TYPES:
+        try:
+            body = base64.b64decode(fields[1], validate=True)
+        except binascii.Error:
+            body = b""
+        kind = fields[0].encode()
+        if body.startswith(len(kind).to_bytes(4, "big") + kind):
+            return f"{fields[0]} {fields[1]}"
+    raise Refused(f"{value} must hold exactly one OpenSSH public key without options")
+
+
+def port_number(value: str) -> int:
+    if not value.isdigit() or not 1024 <= int(value) <= 65535:
+        raise argparse.ArgumentTypeError("the port must be between 1024 and 65535")
+    return int(value)
+
+
+def check_port_free(port: int) -> None:
+    probe = socket.socket()
+    try:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(("127.0.0.1", port))
+        probe.listen()
+    except OSError as exc:
+        # Any other error is left to Docker, which refuses a port it cannot publish.
+        if exc.errno == errno.EADDRINUSE:
+            raise Refused(f"127.0.0.1:{port} is already in use") from None
+    finally:
+        probe.close()
+
+
+def build(image: str) -> None:
+    print("desktop: building the locked base and the SSH image", file=sys.stderr)
+    docker(
+        "build",
+        "-t",
+        BASE_IMAGE,
+        str(ROOT / "devcontainer" / "base"),
+        timeout=BUILD_TIMEOUT,
+        quiet=False,
+    )
+    docker(
+        "build",
+        "--build-arg",
+        f"BASE={BASE_IMAGE}",
+        "--build-arg",
+        f"USER_UID={os.getuid()}",
+        "--build-arg",
+        f"USER_GID={os.getgid()}",
+        "-t",
+        image,
+        str(ROOT / "devcontainer" / "desktop"),
+        timeout=BUILD_TIMEOUT,
+        quiet=False,
+    )
+
+
+def run_arguments(name: dict, workspace: Path, key: str, port: int, persist: bool) -> list[str]:
+    argv = ["run", "--detach", "--init", "--pull", "never"]
+    argv += ["--name", name["container"], "--hostname", "workflow-desktop"]
+    argv += ["--network", name["network"], "--publish", f"127.0.0.1:{port}:2222"]
+    argv += ["--cap-drop", "ALL"]
+    for capability in CAPABILITIES:
+        argv += ["--cap-add", capability]
+    argv += ["--security-opt", "no-new-privileges"]
+    argv += ["--mount", f"type=bind,source={workspace},target={name['mount']}"]
+    argv += ["--mount", f"type=volume,source={name['hostkey']},target=/etc/ssh/hostkeys"]
+    if persist:
+        argv += ["--mount", f"type=volume,source={name['home']},target=/home/vscode"]
+    argv += ["--env", f"DESKTOP_PUBLIC_KEY={key}"]
+    argv += ["--env", f"DESKTOP_WORKSPACE={name['mount']}"]
+    return [*argv, name["image"]]
+
+
+def check_binding(container: str, port: int) -> None:
+    text = docker("inspect", "--format", "{{json .NetworkSettings.Ports}}", container).stdout
+    try:
+        published = {key: value for key, value in json.loads(text).items() if value}
+    except (ValueError, AttributeError):
+        raise Refused(f"cannot read the published ports: {text.strip()}") from None
+    wanted = {CONTAINER_PORT: [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
+    if published != wanted:
+        raise Refused(f"unsafe port binding {published}; expected only 127.0.0.1:{port}")
+
+
+def host_key(name: dict) -> tuple[str, str]:
+    """Wait for the server to listen; return its public host key and fingerprint."""
+    container = name["container"]
+    path = "/etc/ssh/hostkeys/ssh_host_ed25519_key.pub"
+    for _ in range(READY_ATTEMPTS):
+        state = docker("inspect", "--format", "{{.State.Running}}", container).stdout.strip()
+        if state != "true":
+            logs = docker("logs", container, check=False)
+            message = f"the container stopped: {(logs.stdout + logs.stderr).strip()}"
+            if "wrong owner: /home/vscode" in message:
+                message += (
+                    f"\nTo repair only that volume: docker run --rm --entrypoint chown "
+                    f"-v {name['home']}:/home/vscode {name['image']} "
+                    f"-R {os.getuid()}:{os.getgid()} /home/vscode"
+                )
+            raise Refused(message)
+        # Listening means the entrypoint's checks passed and the key exists.
+        listening = docker("exec", container, "bash", "-c", PROBE, check=False).returncode == 0
+        if listening:
+            key = docker("exec", container, "cat", path)
+            listed = docker("exec", container, "ssh-keygen", "-l", "-f", path).stdout.split()
+            fields = key.stdout.split()
+            return f"{fields[0]} {fields[1]}", listed[1]
+        time.sleep(1)
+    raise Refused("the server did not start listening in time")
+
+
+def up(args: argparse.Namespace) -> None:
+    preflight()
+    workspace = clone_path(args.workspace)
+    key = public_key(args.public_key)
+    name = names(workspace)
+    if exists("container", name["container"]):
+        raise Refused(f"{name['container']} already exists; run `down` for this clone first")
+    check_port_free(args.port)
+
+    created: list[tuple[str, ...]] = []
+    try:
+        build(name["image"])
+        volumes = [name["hostkey"]] + ([name["home"]] if args.persist_account_state else [])
+        for volume in volumes:
+            if not exists("volume", volume):
+                created.append(("volume", "rm", volume))
+                docker("volume", "create", volume)
+        if not exists("network", name["network"]):
+            created.append(("network", "rm", name["network"]))
+            docker(
+                "network",
+                "create",
+                "--driver",
+                "bridge",
+                "--opt",
+                "com.docker.network.bridge.gateway_mode_ipv4=nat",
+                "--opt",
+                "com.docker.network.bridge.host_binding_ipv4=127.0.0.1",
+                name["network"],
+            )
+        created.append(("container", "rm", "--force", name["container"]))
+        docker(*run_arguments(name, workspace, key, args.port, args.persist_account_state))
+        public, fingerprint = host_key(name)
+        check_binding(name["container"], args.port)
+    except BaseException:
+        cleanup(created)
+        raise
+    report(name, args, public, fingerprint)
+
+
+def cleanup(created: list[tuple[str, ...]]) -> None:
+    """Remove only what this invocation created, newest first."""
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)
+    for command in reversed(created):
+        try:
+            result = docker(*command, check=False)
+        except Refused as exc:
+            print(f"desktop: cleanup: {exc}", file=sys.stderr)
+            continue
+        if result.returncode != 0 and "No such" not in result.stderr:
+            print(f"desktop: cleanup: {result.stderr.strip()}", file=sys.stderr)
+
+
+def report(name: dict, args: argparse.Namespace, public: str, fingerprint: str) -> None:
+    identity = str(Path(args.public_key).resolve())
+    identity = identity[:-4] if identity.endswith(".pub") else "<your private key>"
+    alias = name["alias"]
+    print(f"Host key fingerprint: {fingerprint}")
+    print(f"Workspace in the container: {name['mount']}")
+    print("\nAdd to ~/.ssh/config:\n")
+    print(f"Host {alias}")
+    print("  HostName 127.0.0.1")
+    print(f"  Port {args.port}")
+    print("  User vscode")
+    print(f'  IdentityFile "{identity}"')
+    print("  IdentitiesOnly yes")
+    print("  ForwardAgent no")
+    print("  StrictHostKeyChecking yes")
+    print(f"  HostKeyAlias {alias}")
+    print(f"  UserKnownHostsFile ~/.ssh/known_hosts_{alias}")
+    print(f"\nAfter checking the fingerprint, put this line in ~/.ssh/known_hosts_{alias}:\n")
+    print(f"{alias} {public}")
+
+
+def down(args: argparse.Namespace) -> None:
+    preflight()
+    name = names(clone_path(args.workspace))
+    if exists("container", name["container"]):
+        docker("stop", name["container"])
+        docker("rm", name["container"])
+        print(f"desktop: removed {name['container']}; volumes and the clone are kept")
+    else:
+        print(f"desktop: no container for this clone ({name['container']})")
+    if exists("network", name["network"]):
+        docker("network", "rm", name["network"])
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(
+        prog="desktop", description=__doc__.split("\n")[0], allow_abbrev=False
+    )
+    commands = top.add_subparsers(dest="command", required=True)
+    start = commands.add_parser("up", help="start SSH access for a clone", allow_abbrev=False)
+    start.add_argument("--workspace", required=True, help="an ordinary clone to mount")
+    start.add_argument("--public-key", required=True, help="the only key that may log in")
+    start.add_argument("--port", type=port_number, default=DEFAULT_PORT, help="loopback port")
+    start.add_argument(
+        "--persist-account-state",
+        action="store_true",
+        help="keep the container user's home in a private volume (trusted clones only)",
+    )
+    stop = commands.add_parser("down", help="remove the container, keep volumes", allow_abbrev=False)
+    stop.add_argument("--workspace", required=True, help="the clone given to `up`")
+    return top
+
+
+def interrupted(number: int, _frame: object) -> None:
+    raise Interrupted(number)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    previous = {n: signal.signal(n, interrupted) for n in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        (up if args.command == "up" else down)(args)
+    except Refused as exc:
+        print(f"desktop: {exc}", file=sys.stderr)
+        return 1
+    except Interrupted:
+        print("desktop: interrupted", file=sys.stderr)
+        return 1
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

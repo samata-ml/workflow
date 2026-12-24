@@ -1,8 +1,10 @@
 """Hermetic contract tests for the Dev Container files: no Docker, apt or network."""
 
+import base64
 import contextlib
 import copy
 import hashlib
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -10,10 +12,12 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -785,6 +789,286 @@ class StarterTest(TemporaryCase):
         )
 
 
+DESKTOP = ROOT / "scripts" / "dev" / "desktop"
+DESKTOP_IMAGE = ROOT / "devcontainer" / "desktop"
+
+FAKE_DOCKER = """#!{python}
+import json, os, sys, time
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+store = os.environ["FAKE_STATE"]
+try:
+    with open(store) as handle:
+        state = set(json.load(handle))
+except FileNotFoundError:
+    state = set()
+
+def save():
+    with open(store, "w") as handle:
+        json.dump(sorted(state), handle)
+
+def finish(step):
+    if os.environ.get("FAKE_HANG") == step:
+        open(store + ".hanging", "w").close()
+        time.sleep(60)
+    if os.environ.get("FAKE_FAIL") == step:
+        sys.exit("fake docker: " + step + " failed")
+    sys.exit(0)
+
+verb = args[0]
+if verb == "context":
+    print("unix:///var/run/docker.sock")
+elif verb == "version":
+    print(os.environ.get("FAKE_VERSION", "28.0.4"))
+elif verb in ("volume", "network", "container") and args[1] == "inspect":
+    sys.exit(0 if verb + ":" + args[2] in state else 1)
+elif verb in ("volume", "network") and args[1] == "create":
+    state.add(verb + ":" + args[-1])
+    save()
+elif verb in ("volume", "network", "container") and args[1] == "rm":
+    state.discard(verb + ":" + args[-1])
+    save()
+elif verb == "rm":
+    state.discard("container:" + args[-1])
+    save()
+elif verb == "run":
+    state.add("container:" + args[args.index("--name") + 1])
+    save()
+    with open(store + ".publish", "w") as handle:
+        handle.write(args[args.index("--publish") + 1])
+elif verb == "inspect" and "State.Running" in args[2]:
+    print("true")
+elif verb == "inspect":
+    with open(store + ".publish") as handle:
+        host, port, inner = handle.read().split(":")
+    host = os.environ.get("FAKE_HOST_IP", host)
+    print(json.dumps({{inner + "/tcp": [{{"HostIp": host, "HostPort": port}}]}}))
+elif verb == "exec" and args[2] == "cat":
+    print("ssh-ed25519 AAAAhostkey workflow-desktop")
+elif verb == "exec" and args[2] == "ssh-keygen":
+    print("256 SHA256:fakefingerprint workflow-desktop (ED25519)")
+finish(verb)
+"""
+
+
+def load_script(path: Path):
+    """Load an extensionless script as a module without running it."""
+    loader = importlib.machinery.SourceFileLoader(path.name.replace("-", "_"), str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+def synthetic_public_key() -> str:
+    kind = b"ssh-ed25519"
+    body = len(kind).to_bytes(4, "big") + kind + (32).to_bytes(4, "big") + bytes(32)
+    return f"ssh-ed25519 {base64.b64encode(body).decode()} fixture@example.invalid\n"
+
+
+class DesktopTest(TemporaryCase):
+    """The real scripts/dev/desktop with a fake docker on PATH."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "docker").write_text(FAKE_DOCKER.format(python=sys.executable))
+        (self.bin / "docker").chmod(0o755)
+        (self.tmp / "home").mkdir()
+        self.clone = self.tmp / "workflow"
+        (self.clone / ".git").mkdir(parents=True)
+        self.key = self.file("key.pub", synthetic_public_key())
+        self.log = self.tmp / "log"
+        self.store = self.tmp / "state.json"
+        self.env = {
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(self.tmp / "home"),
+            "FAKE_LOG": str(self.log),
+            "FAKE_STATE": str(self.store),
+        }
+        self.up = ("up", "--workspace", str(self.clone), "--public-key", self.key)
+
+    def run_desktop(self, *argv: str, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-B", str(DESKTOP), *argv],
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def calls(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def resources(self) -> list[str]:
+        return json.loads(self.store.read_text()) if self.store.exists() else []
+
+    def test_loading_the_module_does_nothing(self) -> None:
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("child started")):
+            load_script(DESKTOP)
+
+    def test_usage_errors_make_no_docker_call(self) -> None:
+        self.assertEqual(self.run_desktop("--help").returncode, 0)
+        for argv in (
+            (),
+            ("up", "--workspace", str(self.clone)),
+            ("up", "--public-key", self.key),
+            (*self.up, "--unknown"),
+            (*self.up, "--port", "80"),
+            (*self.up, "--port", "65536"),
+            (*self.up, "--port", "ssh"),
+            ("down",),
+        ):
+            with self.subTest(argv=argv):
+                result = self.run_desktop(*argv)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("usage:", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_refusals_create_nothing(self) -> None:
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        (self.tmp / "home" / ".git").mkdir()
+        # Assembled here so that no private-key marker is committed.
+        marker = " ".join(("OPENSSH", "PRIVATE", "KEY"))
+        private = self.file("private", f"-----BEGIN {marker}-----\nabc\n")
+        base = ("up", "--public-key", self.key, "--workspace")
+        cases = (
+            ("only a local Docker daemon", self.up, {"DOCKER_HOST": "tcp://192.0.2.1:2375"}),
+            ("Docker Engine 28 or newer", self.up, {"FAKE_VERSION": "27.5.1"}),
+            ("not an ordinary clone", (*base, str(plain)), {}),
+            ("home directory", (*base, str(self.tmp / "home")), {}),
+            ("public key", (*self.up[:3], "--public-key", private), {}),
+            ("cannot read", (*self.up[:3], "--public-key", str(self.tmp / "absent")), {}),
+        )
+        for message, argv, env in cases:
+            with self.subTest(message):
+                result = self.run_desktop(*argv, **env)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.resources(), [])
+
+    def test_up_prints_the_fingerprint_and_alias_and_down_keeps_volumes(self) -> None:
+        result = self.run_desktop(*self.up, "--port", "42310", "--persist-account-state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for line in (
+            "Host key fingerprint: SHA256:fakefingerprint",
+            "Host dc-workflow",
+            "  Port 42310",
+            "  IdentitiesOnly yes",
+            "  ForwardAgent no",
+            "  StrictHostKeyChecking yes",
+            "dc-workflow ssh-ed25519 AAAAhostkey",
+        ):
+            self.assertIn(f"{line}\n", result.stdout)
+        run = next(call for call in self.calls() if call.startswith("run "))
+        for argument in (
+            "--publish 127.0.0.1:42310:2222",
+            "--cap-drop ALL",
+            "--security-opt no-new-privileges",
+            f"type=bind,source={self.clone.resolve()},target=/workspaces/workflow",
+            "target=/home/vscode",
+        ):
+            self.assertIn(argument, run)
+        self.assertEqual(re.findall(r"type=bind", run), ["type=bind"])
+        self.assertNotIn("--privileged", run)
+        network = next(call for call in self.calls() if call.startswith("network create"))
+        self.assertIn("com.docker.network.bridge.gateway_mode_ipv4=nat", network)
+
+        again = self.run_desktop(*self.up)
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("already exists", again.stderr)
+
+        stopped = self.run_desktop("down", "--workspace", str(self.clone))
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertEqual(
+            sorted(name.split(":")[0] for name in self.resources()), ["volume", "volume"]
+        )
+
+    def test_a_wildcard_binding_is_refused_and_removed(self) -> None:
+        result = self.run_desktop(*self.up, FAKE_HOST_IP="0.0.0.0")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("unsafe port binding", result.stderr)
+        self.assertEqual(self.resources(), [])
+
+    def host_key_volume(self) -> str:
+        """Create a host-key volume that existed before the invocation under test."""
+        name = load_script(DESKTOP).names(self.clone.resolve())["hostkey"]
+        self.store.write_text(json.dumps([f"volume:{name}"]))
+        return f"volume:{name}"
+
+    def test_a_failed_start_removes_only_what_it_created(self) -> None:
+        kept = self.host_key_volume()
+        result = self.run_desktop(*self.up, "--persist-account-state", FAKE_FAIL="run")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.resources(), [kept])
+
+    def test_a_timed_out_child_removes_only_what_it_created(self) -> None:
+        kept = self.host_key_volume()
+        desktop = load_script(DESKTOP)
+        desktop.TIMEOUT = 2
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {**self.env, "FAKE_HANG": "run"}, clear=True):
+            with contextlib.redirect_stderr(err):
+                code = desktop.main([*self.up])
+        self.assertEqual(code, 1)
+        self.assertIn("docker run timed out", err.getvalue())
+        self.assertEqual(self.resources(), [kept])
+
+    def test_an_interrupt_removes_only_what_it_created(self) -> None:
+        kept = self.host_key_volume()
+        process = subprocess.Popen(
+            [sys.executable, "-B", str(DESKTOP), *self.up],
+            env={**self.env, "FAKE_HANG": "run"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(process.kill)
+        hanging = Path(f"{self.store}.hanging")
+        deadline = time.monotonic() + 30
+        while not hanging.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(hanging.exists())
+        process.send_signal(signal.SIGINT)
+        _, stderr = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 1, stderr)
+        self.assertIn("interrupted", stderr)
+        self.assertEqual(self.resources(), [kept])
+
+    def test_server_configuration(self) -> None:
+        text = (DESKTOP_IMAGE / "sshd_config").read_text(encoding="utf-8")
+        settings = dict(line.split(None, 1) for line in text.splitlines() if line[:1].isupper())
+        for key, value in {
+            "Port": "2222",
+            "AllowUsers": "vscode",
+            "PermitRootLogin": "no",
+            "AuthenticationMethods": "publickey",
+            "PasswordAuthentication": "no",
+            "KbdInteractiveAuthentication": "no",
+            "DisableForwarding": "yes",
+            "AllowAgentForwarding": "no",
+            "AllowTcpForwarding": "no",
+            "X11Forwarding": "no",
+            "Subsystem": "sftp internal-sftp",
+        }.items():
+            with self.subTest(key):
+                self.assertEqual(settings.get(key), value)
+        ignored = (DESKTOP_IMAGE / ".dockerignore").read_text(encoding="utf-8").split()
+        self.assertEqual(ignored[0], "*")
+        self.assertEqual(
+            {name[1:] for name in ignored[1:]}, {p.name for p in DESKTOP_IMAGE.iterdir()}
+        )
+
+
 class WorkflowTest(unittest.TestCase):
     RUNNERS = {
         "devcontainer-amd64": "ubuntu-24.04",
@@ -872,6 +1156,34 @@ class WorkflowTest(unittest.TestCase):
             "floating_ref_refused",
             "pin_revert",
             "governance_registry_stopped",
+        ):
+            with self.subTest(check):
+                self.assertIn(f"\n        id: {check}\n", job)
+                self.assertIn(f"${{{{ steps.{check}.outcome }}}}", job)
+                self.assertIn(f'echo "check.{check}=', job)
+
+    def test_desktop_job(self) -> None:
+        job = self.jobs["devcontainer-desktop"]
+        for check in (
+            "arch_guard",
+            "base_build",
+            "contributor_default",
+            "desktop_up",
+            "loopback_only",
+            "daemon_settings",
+            "fingerprint_match",
+            "verify_over_ssh",
+            "path_and_user",
+            "session_unprivileged",
+            "sftp",
+            "separate_network_blocked",
+            "refusals",
+            "distinct_host_keys",
+            "restart_and_recreate",
+            "account_state",
+            "wrong_uid_refused",
+            "changed_identity_refused",
+            "clone_unchanged",
         ):
             with self.subTest(check):
                 self.assertIn(f"\n        id: {check}\n", job)

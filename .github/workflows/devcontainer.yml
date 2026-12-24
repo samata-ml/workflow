@@ -825,3 +825,379 @@ jobs:
             cat "$RUNNER_TEMP/evidence.txt"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+
+  devcontainer-desktop:
+    name: devcontainer-desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: x86_64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          # The fixture clones need the history.
+          fetch-depth: 0
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the locked base
+        id: base_build
+        run: |
+          docker build --pull --platform linux/amd64 --build-arg TOOLCHAIN_MODE=locked \
+            -t workflow-desktop-base devcontainer/base
+      - name: Set up Node for the Dev Containers CLI
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22.12.0"
+      - name: Show that contributor mode opens no SSH listener or account volume
+        id: contributor_default
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$RUNNER_TEMP/contributor"
+          cd "$RUNNER_TEMP/contributor"
+          npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+          container=$(docker ps --quiet --filter "label=devcontainer.local_folder=$PWD")
+          [ -n "$container" ]
+          [ "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$container")" = '{}' ]
+          [ "$(docker inspect --format '{{range .Mounts}}{{.Type}} {{end}}' "$container")" = 'bind ' ]
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            test ! -e /usr/sbin/sshd
+            if (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null; then exit 1; fi
+          '
+          [ -z "$(docker volume ls --quiet --filter name=workflow-desktop-)" ]
+          docker rm --force "$container"
+      - name: Start desktop mode with a key generated in this job
+        id: desktop_up
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "$HOME/.ssh" "$RUNNER_TEMP/keys"
+          ssh-keygen -q -t ed25519 -N '' -C fixture -f "$RUNNER_TEMP/keys/id"
+          ssh-keygen -q -t ed25519 -N '' -C other -f "$RUNNER_TEMP/keys/other"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$RUNNER_TEMP/workflow"
+          git -C "$RUNNER_TEMP/workflow" checkout --quiet --detach "$(git rev-parse HEAD)"
+          git -C "$RUNNER_TEMP/workflow" worktree list >"$RUNNER_TEMP/worktrees.txt"
+          scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow" \
+            --public-key "$RUNNER_TEMP/keys/id.pub" | tee "$RUNNER_TEMP/up.txt"
+          # Use exactly the alias and known_hosts line that the launcher printed.
+          sed -n '/^Host dc-workflow$/,/UserKnownHostsFile/p' "$RUNNER_TEMP/up.txt" >"$HOME/.ssh/config"
+          chmod 0600 "$HOME/.ssh/config"
+          grep '^dc-workflow ssh-ed25519 ' "$RUNNER_TEMP/up.txt" >"$HOME/.ssh/known_hosts_dc-workflow"
+      - name: Inspect the port binding
+        id: loopback_only
+        run: |
+          set -euo pipefail
+          container=workflow-desktop-$(printf %s "$(realpath "$RUNNER_TEMP/workflow")" | sha256sum | cut -c1-12)
+          ports=$(docker inspect --format '{{json .NetworkSettings.Ports}}' "$container")
+          echo "$ports"
+          [ "$ports" = '{"2222/tcp":[{"HostIp":"127.0.0.1","HostPort":"42201"}]}' ]
+          ss -H -ltn 'sport = :42201' | tee "$RUNNER_TEMP/listeners.txt"
+          [ "$(awk '{print $4}' "$RUNNER_TEMP/listeners.txt")" = 127.0.0.1:42201 ]
+      - name: Inspect the daemon settings and capabilities
+        id: daemon_settings
+        run: |
+          set -euo pipefail
+          container=workflow-desktop-$(printf %s "$(realpath "$RUNNER_TEMP/workflow")" | sha256sum | cut -c1-12)
+          docker inspect --format 'cap_add={{.HostConfig.CapAdd}} cap_drop={{.HostConfig.CapDrop}} security={{.HostConfig.SecurityOpt}}' "$container"
+          docker exec "$container" /usr/sbin/sshd -T -f /etc/ssh/workflow_sshd_config \
+            -C user=vscode,host=client,addr=192.0.2.1 >"$RUNNER_TEMP/sshd.txt"
+          for line in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no' \
+            'authenticationmethods publickey' 'allowusers vscode' 'disableforwarding yes' \
+            'allowagentforwarding no' 'allowtcpforwarding no' 'x11forwarding no'; do
+            grep -Fx "$line" "$RUNNER_TEMP/sshd.txt"
+          done
+      - name: Compare the reported fingerprint with the server's
+        id: fingerprint_match
+        run: |
+          set -euo pipefail
+          reported=$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/up.txt")
+          served=$(ssh-keyscan -t ed25519 -p 42201 127.0.0.1 2>/dev/null | ssh-keygen -l -f - | awk '{print $2}')
+          echo "reported=$reported served=$served"
+          [ -n "$reported" ]
+          [ "$reported" = "$served" ]
+      - name: Verify over SSH
+        id: verify_over_ssh
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes dc-workflow 'cd /workspaces/workflow && scripts/dev/post-create'
+          ssh -o BatchMode=yes dc-workflow 'cd /workspaces/workflow && bun run verify'
+      - name: Check the user and PATH from a bare command and a login shell
+        id: path_and_user
+        run: |
+          set -euo pipefail
+          probe='id -un; echo "$PATH"; command -v bun node python3 dprint ruff; bun --version; node --version'
+          ssh -o BatchMode=yes dc-workflow "$probe" | tee "$RUNNER_TEMP/bare.txt"
+          ssh -o BatchMode=yes dc-workflow "bash -lc '$probe'" | tee "$RUNNER_TEMP/login.txt"
+          for output in bare login; do
+            [ "$(head -n 1 "$RUNNER_TEMP/$output.txt")" = vscode ]
+            [ "$(grep -cE '^/usr/[a-z/]*bin/[a-z0-9]+$' "$RUNNER_TEMP/$output.txt")" = 5 ]
+          done
+      - name: Check that the session is unprivileged
+        id: session_unprivileged
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes dc-workflow 'id; grep -E "^(CapEff|NoNewPrivs):" /proc/self/status' \
+            | tee "$RUNNER_TEMP/session.txt"
+          grep -E '^CapEff:[[:space:]]+0000000000000000$' "$RUNNER_TEMP/session.txt"
+          grep -E '^NoNewPrivs:[[:space:]]+1$' "$RUNNER_TEMP/session.txt"
+          [ "$(ssh -o BatchMode=yes dc-workflow id -u)" = "$(id -u)" ]
+          ssh -o BatchMode=yes dc-workflow \
+            'test ! -e /var/run/docker.sock && test -z "${SSH_AUTH_SOCK:-}" && ! command -v sudo'
+      - name: Transfer a file both ways with SFTP
+        id: sftp
+        run: |
+          set -euo pipefail
+          echo fixture-sftp >"$RUNNER_TEMP/sent.txt"
+          printf 'put %s /tmp/sftp.txt\nget /tmp/sftp.txt %s\nrm /tmp/sftp.txt\n' \
+            "$RUNNER_TEMP/sent.txt" "$RUNNER_TEMP/received.txt" >"$RUNNER_TEMP/sftp.batch"
+          sftp -b "$RUNNER_TEMP/sftp.batch" dc-workflow
+          cmp "$RUNNER_TEMP/sent.txt" "$RUNNER_TEMP/received.txt"
+      - name: Probe the port from a separate Docker network
+        id: separate_network_blocked
+        run: |
+          set -euo pipefail
+          address=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+          echo "runner address $address"
+          [ -n "$address" ]
+          docker network create workflow-probe
+          # A listener on every address proves the probe can reach the runner at all.
+          mkdir "$RUNNER_TEMP/probe-root"
+          python3 -I -m http.server 8765 --bind 0.0.0.0 --directory "$RUNNER_TEMP/probe-root" >/dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          sleep 2
+          probe() {
+            docker run --rm --pull never --network workflow-probe workflow-desktop-base \
+              timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2"
+          }
+          probe "$address" 8765
+          if probe "$address" 42201; then
+            echo "a separate network reached the loopback port" >&2
+            exit 1
+          fi
+      - name: Exercise the refusals
+        id: refusals
+        run: |
+          set -euo pipefail
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$RUNNER_TEMP/workflow-two"
+          refused() {
+            local message=$1
+            shift
+            local status=0
+            "$@" >"$RUNNER_TEMP/refused.txt" 2>&1 || status=$?
+            cat "$RUNNER_TEMP/refused.txt"
+            [ "$status" -ne 0 ]
+            grep -F -- "$message" "$RUNNER_TEMP/refused.txt"
+          }
+          refused 'already in use' scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow-two" \
+            --public-key "$RUNNER_TEMP/keys/id.pub"
+          refused 'only a local Docker daemon' env DOCKER_HOST=tcp://192.0.2.1:2375 \
+            scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow-two" \
+            --public-key "$RUNNER_TEMP/keys/id.pub" --port 42202
+          [ -z "$(docker ps --all --quiet --filter name=workflow-desktop- | sed 1d)" ]
+          options=(-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$HOME/.ssh/known_hosts_dc-workflow" -o HostKeyAlias=dc-workflow
+            -p 42201)
+          key=(-i "$RUNNER_TEMP/keys/id")
+          # Positive control for the options used by the refusals.
+          ssh "${options[@]}" "${key[@]}" vscode@127.0.0.1 true
+          refused 'Permission denied (publickey)' ssh "${options[@]}" -i "$RUNNER_TEMP/keys/other" vscode@127.0.0.1 true
+          refused 'Permission denied (publickey)' ssh "${options[@]}" "${key[@]}" root@127.0.0.1 true
+          refused 'Permission denied (publickey)' ssh "${options[@]}" -o PubkeyAuthentication=no \
+            -o PreferredAuthentications=password,keyboard-interactive vscode@127.0.0.1 true
+          refused 'forwarding failed' ssh "${options[@]}" "${key[@]}" -o ExitOnForwardFailure=yes \
+            -R 9999:127.0.0.1:8765 vscode@127.0.0.1 true
+          refused 'administratively prohibited' ssh "${options[@]}" "${key[@]}" -W 127.0.0.1:2222 vscode@127.0.0.1
+          eval "$(ssh-agent -s)"
+          trap 'kill "$SSH_AGENT_PID"' EXIT
+          ssh-add "$RUNNER_TEMP/keys/id"
+          ssh "${options[@]}" "${key[@]}" -A vscode@127.0.0.1 'test -z "${SSH_AUTH_SOCK:-}"'
+      - name: Give a second clone its own host key
+        id: distinct_host_keys
+        run: |
+          set -euo pipefail
+          scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow-two" \
+            --public-key "$RUNNER_TEMP/keys/id.pub" --port 42202 | tee "$RUNNER_TEMP/two.txt"
+          first=$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/up.txt")
+          second=$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/two.txt")
+          echo "first=$first second=$second"
+          [ -n "$second" ]
+          [ "$first" != "$second" ]
+          scripts/dev/desktop down --workspace "$RUNNER_TEMP/workflow-two"
+      - name: Restart and recreate the container
+        id: restart_and_recreate
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          container=workflow-desktop-$(printf %s "$(realpath "$clone")" | sha256sum | cut -c1-12)
+          wait_for_ssh() {
+            for _ in $(seq 30); do
+              ssh -o BatchMode=yes dc-workflow true && return 0
+              sleep 1
+            done
+            return 1
+          }
+          snapshot() {
+            ssh -o BatchMode=yes dc-workflow 'id -u; grep -E "^(CapEff|CapBnd|NoNewPrivs):" /proc/self/status'
+            docker inspect --format '{{json .HostConfig.CapAdd}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$container"
+            docker inspect --format '{{range .Mounts}}{{println .Type .Destination}}{{end}}' "$container" | sort
+            git -C "$clone" worktree list
+            ssh-keyscan -t ed25519 -p 42201 127.0.0.1 2>/dev/null | ssh-keygen -l -f -
+          }
+          snapshot | tee "$RUNNER_TEMP/before.txt"
+          docker restart "$container"
+          wait_for_ssh
+          snapshot >"$RUNNER_TEMP/restarted.txt"
+          diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/restarted.txt"
+          scripts/dev/desktop down --workspace "$clone"
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub"
+          wait_for_ssh
+          snapshot >"$RUNNER_TEMP/recreated.txt"
+          diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/recreated.txt"
+      - name: Keep a sentinel in a private account-state volume
+        id: account_state
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          start() {
+            scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" \
+              --persist-account-state >"$RUNNER_TEMP/state-up.txt"
+            for _ in $(seq 30); do
+              ssh -o BatchMode=yes dc-workflow true && return 0
+              sleep 1
+            done
+            return 1
+          }
+          scripts/dev/desktop down --workspace "$clone"
+          start
+          ssh -o BatchMode=yes dc-workflow 'echo non-secret-sentinel >"$HOME/sentinel"'
+          scripts/dev/desktop down --workspace "$clone"
+          start
+          [ "$(ssh -o BatchMode=yes dc-workflow 'cat "$HOME/sentinel"')" = non-secret-sentinel ]
+          [ "$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/state-up.txt")" = \
+            "$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/up.txt")" ]
+      - name: Refuse an account volume owned by another user
+        id: wrong_uid_refused
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          volume=workflow-desktop-$(printf %s "$(realpath "$clone")" | sha256sum | cut -c1-12)-home
+          own() {
+            docker run --rm --pull never -v "$volume:/home/vscode" workflow-desktop-base \
+              chown -R "$1" /home/vscode
+          }
+          scripts/dev/desktop down --workspace "$clone"
+          own 4242:4242
+          status=0
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" \
+            --persist-account-state >"$RUNNER_TEMP/wrong.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/wrong.txt"
+          [ "$status" = 1 ]
+          grep -F 'wrong owner: /home/vscode' "$RUNNER_TEMP/wrong.txt"
+          grep -F 'To repair only that volume' "$RUNNER_TEMP/wrong.txt"
+          [ -z "$(docker ps --all --quiet --filter name=workflow-desktop-)" ]
+          docker volume inspect "$volume" >/dev/null
+          own "$(id -u):$(id -g)"
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" \
+            --persist-account-state >/dev/null
+          scripts/dev/desktop down --workspace "$clone"
+      - name: Refuse a changed host identity
+        id: changed_identity_refused
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          volume=workflow-desktop-$(printf %s "$(realpath "$clone")" | sha256sum | cut -c1-12)-hostkey
+          docker volume rm "$volume"
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" >/dev/null
+          status=0
+          ssh -o BatchMode=yes dc-workflow true >"$RUNNER_TEMP/changed.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/changed.txt"
+          [ "$status" -ne 0 ]
+          grep -F 'Host key verification failed' "$RUNNER_TEMP/changed.txt"
+          scripts/dev/desktop down --workspace "$clone"
+      - name: Check that the clone gained no worktree or tracked change
+        id: clone_unchanged
+        run: |
+          set -euo pipefail
+          git -C "$RUNNER_TEMP/workflow" worktree list | diff "$RUNNER_TEMP/worktrees.txt" -
+          [ -z "$(git -C "$RUNNER_TEMP/workflow" status --porcelain)" ]
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-desktop
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_BASE_BUILD: ${{ steps.base_build.outcome }}
+          CHECK_CONTRIBUTOR_DEFAULT: ${{ steps.contributor_default.outcome }}
+          CHECK_DESKTOP_UP: ${{ steps.desktop_up.outcome }}
+          CHECK_LOOPBACK_ONLY: ${{ steps.loopback_only.outcome }}
+          CHECK_DAEMON_SETTINGS: ${{ steps.daemon_settings.outcome }}
+          CHECK_FINGERPRINT_MATCH: ${{ steps.fingerprint_match.outcome }}
+          CHECK_VERIFY_OVER_SSH: ${{ steps.verify_over_ssh.outcome }}
+          CHECK_PATH_AND_USER: ${{ steps.path_and_user.outcome }}
+          CHECK_SESSION_UNPRIVILEGED: ${{ steps.session_unprivileged.outcome }}
+          CHECK_SFTP: ${{ steps.sftp.outcome }}
+          CHECK_SEPARATE_NETWORK_BLOCKED: ${{ steps.separate_network_blocked.outcome }}
+          CHECK_REFUSALS: ${{ steps.refusals.outcome }}
+          CHECK_DISTINCT_HOST_KEYS: ${{ steps.distinct_host_keys.outcome }}
+          CHECK_RESTART_AND_RECREATE: ${{ steps.restart_and_recreate.outcome }}
+          CHECK_ACCOUNT_STATE: ${{ steps.account_state.outcome }}
+          CHECK_WRONG_UID_REFUSED: ${{ steps.wrong_uid_refused.outcome }}
+          CHECK_CHANGED_IDENTITY_REFUSED: ${{ steps.changed_identity_refused.outcome }}
+          CHECK_CLONE_UNCHANGED: ${{ steps.clone_unchanged.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-desktop-base uname -m) || image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "runner_image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "openssh_client=$(ssh -V 2>&1)"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.base_build=$(verdict "$CHECK_BASE_BUILD")"
+            echo "check.contributor_default=$(verdict "$CHECK_CONTRIBUTOR_DEFAULT")"
+            echo "check.desktop_up=$(verdict "$CHECK_DESKTOP_UP")"
+            echo "check.loopback_only=$(verdict "$CHECK_LOOPBACK_ONLY")"
+            echo "check.daemon_settings=$(verdict "$CHECK_DAEMON_SETTINGS")"
+            echo "check.fingerprint_match=$(verdict "$CHECK_FINGERPRINT_MATCH")"
+            echo "check.verify_over_ssh=$(verdict "$CHECK_VERIFY_OVER_SSH")"
+            echo "check.path_and_user=$(verdict "$CHECK_PATH_AND_USER")"
+            echo "check.session_unprivileged=$(verdict "$CHECK_SESSION_UNPRIVILEGED")"
+            echo "check.sftp=$(verdict "$CHECK_SFTP")"
+            echo "check.separate_network_blocked=$(verdict "$CHECK_SEPARATE_NETWORK_BLOCKED")"
+            echo "check.refusals=$(verdict "$CHECK_REFUSALS")"
+            echo "check.distinct_host_keys=$(verdict "$CHECK_DISTINCT_HOST_KEYS")"
+            echo "check.restart_and_recreate=$(verdict "$CHECK_RESTART_AND_RECREATE")"
+            echo "check.account_state=$(verdict "$CHECK_ACCOUNT_STATE")"
+            echo "check.wrong_uid_refused=$(verdict "$CHECK_WRONG_UID_REFUSED")"
+            echo "check.changed_identity_refused=$(verdict "$CHECK_CHANGED_IDENTITY_REFUSED")"
+            echo "check.clone_unchanged=$(verdict "$CHECK_CLONE_UNCHANGED")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

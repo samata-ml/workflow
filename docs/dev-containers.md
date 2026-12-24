@@ -156,3 +156,7 @@ Hosted jobs build the image and run the command line route on native `linux/amd6
 ## Release handoff
 
 No image or bundle is published yet. The [release handoff](devcontainer-release-handoff.md) records the hosted run that tested the recipe, the gates still open, the cut order and the rollback conditions for maintainers.
+
+## Desktop SSH access
+
+A maintainer can opt in to SSH access for a desktop client with `scripts/dev/desktop`. It is separate from the contributor container, which stays as described above. See [desktop SSH access](desktop-agents.md).
