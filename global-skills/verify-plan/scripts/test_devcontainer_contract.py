@@ -1411,6 +1411,171 @@ class UnattendedTest(TemporaryCase):
         )
 
 
+legacy = load_module(STARTERS / "fixtures" / "legacy.py")
+
+# Stand-ins for the container client. `up` does what post-create does and records the
+# container environment; `exec` runs the command in the workspace with that environment.
+LEGACY_NPX = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+
+args = sys.argv[sys.argv.index("@devcontainers/cli@0.89.0") + 1:]
+command, workspace = args[0], Path(args[2])
+state = Path(os.environ["FAKE_STATE"])
+if command == "up":
+    config = json.loads((workspace / ".devcontainer/devcontainer.json").read_text())
+    state.write_text(json.dumps(config.get("containerEnv", {})))
+    subprocess.run(["git", "-C", str(workspace), "config", "core.hooksPath", ".githooks"], check=True)
+    prettier = workspace / "node_modules/.bin/prettier"
+    prettier.parent.mkdir(parents=True, exist_ok=True)
+    prettier.write_text("#!/bin/sh\\nexit 0\\n")
+    prettier.chmod(0o755)
+    sys.exit(0)
+env = {**os.environ, **json.loads(state.read_text()), "HOME": os.environ["FAKE_HOME"]}
+sys.exit(subprocess.run(args[3:], cwd=workspace, env=env).returncode)
+"""
+# `bun run verify` would run this suite again; every other wrapper is the real one.
+LEGACY_BUN = """#!/usr/bin/env python3
+import os, sys
+
+if sys.argv[1:] == ["run", "verify"]:
+    with open(os.environ["FAKE_VERIFIES"], "a") as log:
+        log.write(os.getcwd() + "\\n")
+    sys.exit(0)
+os.execv(os.environ["REAL_BUN"], ["bun", *sys.argv[1:]])
+"""
+LEGACY_DOCKER = """#!/bin/sh
+case "$1" in
+context) echo unix:///nonexistent/docker.sock ;;
+version) echo 28.0.4 ;;
+esac
+"""
+
+
+class LegacyTest(TemporaryCase):
+    """The cut ledger's holds and the transition rehearsal, without Docker."""
+
+    def ledger(self) -> tuple[Path, dict]:
+        checkout = self.tmp / "checkout"
+        for name, text in ((legacy.ARCHIVE, legacy.ARCHIVED), (legacy.CITED, legacy.EVIDENCE)):
+            (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / name).write_text(text, encoding="utf-8")
+        return checkout, legacy.synthetic_ledger(checkout, "0" * 40)
+
+    def check(self, ledger: dict, checkout: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(STARTERS / "fixtures" / "legacy.py"),
+                "check",
+                "--ledger",
+                self.file("ledger.json", ledger),
+                "--checkout",
+                str(checkout),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def test_a_complete_ledger_passes(self) -> None:
+        checkout, ledger = self.ledger()
+        result = self.check(ledger, checkout)
+        self.assertEqual((result.returncode, result.stdout), (0, "PASS\n"), result.stderr)
+
+    def test_an_unresolved_row_holds_the_cut_and_names_it(self) -> None:
+        checkout, ledger = self.ledger()
+        for field in ("disposition", "decision", "evidence", "revision", "entryPoints"):
+            with self.subTest(field):
+                broken = copy.deepcopy(ledger)
+                del broken["records"][0][field]
+                result = self.check(broken, checkout)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("HOLD record plan rehearsal-inflight", result.stdout)
+        del ledger["records"][-1]
+        self.assertIn("HOLD record sibling datasets: not listed", legacy.holds(ledger, checkout))
+
+    def test_a_broken_protected_citation_holds_the_cut_and_names_it(self) -> None:
+        checkout, ledger = self.ledger()
+        cited = checkout / legacy.CITED
+        cited.write_text("# Renamed\n", encoding="utf-8")
+        self.assertRegex("\n".join(legacy.holds(ledger, checkout)), "missing anchor")
+        cited.unlink()
+        result = self.check(ledger, checkout)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"HOLD protected {legacy.ARCHIVE}: broken link", result.stdout)
+        with (checkout / legacy.ARCHIVE).open("a", encoding="utf-8") as archive:
+            archive.write("edited\n")
+        self.assertRegex("\n".join(legacy.holds(ledger, checkout)), "bytes differ")
+
+    def test_usage_errors_exit_2(self) -> None:
+        for argv in ([], ["rehearse"], ["check", "--ledger", "x"]):
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    legacy.main(argv)
+                self.assertEqual(raised.exception.code, 2)
+
+    def test_the_rehearsal_runs_and_leaves_its_source_alone(self) -> None:
+        fake = self.tmp / "bin"
+        fake.mkdir()
+        scripts = {"npx": LEGACY_NPX, "bun": LEGACY_BUN, "docker": LEGACY_DOCKER}
+        scripts |= {"dprint": "#!/bin/sh\n", "ruff": "#!/bin/sh\n"}
+        for name, text in scripts.items():
+            (fake / name).write_text(text, encoding="utf-8")
+            (fake / name).chmod(0o755)
+        home = self.tmp / "container-home"
+        home.mkdir()
+        environment = {
+            **os.environ,
+            "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+            "REAL_BUN": shutil.which("bun"),
+            "FAKE_HOME": str(home),
+            "FAKE_STATE": str(self.tmp / "state.json"),
+            "FAKE_VERIFIES": str(self.tmp / "verifies.txt"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+        }
+        # A private original: other sessions may move this repository's refs meanwhile.
+        source = self.tmp / "original"
+        subprocess.run(
+            ["git", "clone", "--quiet", "--no-local", str(ROOT), str(source)],
+            env=environment,
+            capture_output=True,
+            timeout=300,
+            check=True,
+        )
+        work = self.tmp / "rehearsal"
+        argv = [sys.executable, "-B", str(STARTERS / "fixtures" / "legacy.py"), "rehearse"]
+        result = subprocess.run(
+            [*argv, "--source", str(source), "--work", str(work)],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        block = (work / "evidence.txt").read_text(encoding="utf-8")
+        self.assertIn("result=PASS", block)
+        self.assertNotIn("=FAIL", block)
+        self.assertEqual(block.count("\ncheck."), 12, block)
+        # Both lanes verify, before and after the revert.
+        verified = (self.tmp / "verifies.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(
+            [Path(line).name for line in verified],
+            ["private-linked", "public", "public", "private-linked"],
+        )
+        again = subprocess.run(
+            [*argv, "--source", str(source), "--work", str(work)],
+            env=environment,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(again.returncode, 2)
+
+
 class ContainerHomeTest(unittest.TestCase):
     def test_no_published_file_names_the_container_home(self) -> None:
         """Inside the container it is the running user's home, so the release scan would fail."""

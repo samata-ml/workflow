@@ -89,7 +89,7 @@ In VS Code, run **Dev Containers: Rebuild Container**.
 
 ## Without a container
 
-Install Bun and Python 3.10 or later, run `npm ci`, then `bun run verify`. The commit hook also needs `dprint` and `ruff` on your `PATH`.
+Install Bun and Python 3.10 or later, run `npm ci`, then `bun run verify`. The commit hook also needs `dprint` and `ruff` on your `PATH`. This native lane stays supported; [retiring the legacy host setup](devcontainer-retirement.md) describes which manual steps the contributor container replaces.
 
 ## Agent lifecycle work
 

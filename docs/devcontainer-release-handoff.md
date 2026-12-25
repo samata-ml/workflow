@@ -54,6 +54,10 @@ Reuse these reviewed paths. Do not reimplement them in the publishing lane.
 
 Publishing needs its own workflow and trigger. Pull request jobs and candidate tests never receive a publishing credential.
 
+## Legacy retirement
+
+[V1 workflow bundle publication](../specification/plans/v1-workflow-bundle-publication.md) and [V1 sibling cuts](../specification/plans/v1-sibling-cuts.md) receive the inspected [replacement inventory](devcontainer-retirement.md#inventory) and the runnable [rehearsal](devcontainer-retirement.md#rehearsal). The rehearsal uses synthetic plans and a synthetic ledger. Each owner keeps its real ledger private and records its own fresh-clone and rollback evidence before retiring an active instruction.
+
 ## Gates before release
 
 The hosted run above is evidence about a plan branch. It does not replace either gate.
