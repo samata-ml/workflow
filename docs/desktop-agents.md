@@ -64,6 +64,10 @@ In either client, work in that ordinary clone and turn off any mode that creates
 
 ## What has been exercised
 
-The supported contract is a standard SSH command or SFTP session. Its reference is the hosted `devcontainer-desktop` job on native `linux/amd64`, whose runs record the runner image, Docker server version and OpenSSH client. No run is recorded here yet.
+The supported contract is a standard SSH command or SFTP session. Its reference is the hosted `devcontainer-desktop` job on native `linux/amd64`, whose runs record the runner image, Docker server version and OpenSSH client. The [recorded run](https://github.com/samata-ml/workflow/actions/runs/51680763016/job/159755357808) passed at head `14237a482e5ff5631078fa6d91159823c1caf593` with:
+
+- Runner image: `ubuntu24 20261129.29.1`.
+- Docker server: `28.0.4`.
+- OpenSSH client: `OpenSSH_9.6p1 Ubuntu-3ubuntu13.20, OpenSSL 3.0.13 30 Jan 2024`.
 
 Not exercised: desktop agent applications, macOS with Docker Desktop and `linux/arm64`.
