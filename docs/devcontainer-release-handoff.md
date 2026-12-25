@@ -40,6 +40,23 @@ The lock also pins the Debian base image by digest, the snapshot `20261221T00000
 - **Adopters:** synthetic only. A rendered spoke, a thin child image, a pin change and revert, and the governance starter with the registry stopped. No sibling's code or verification ran.
 - **Optional profiles:** desktop SSH and unattended runs are not part of this release evidence and neither gates the image release.
 
+## Final hosted run with all five jobs
+
+One later run at one head of the plan branch, which contains the [legacy retirement procedure](devcontainer-retirement.md). All five `devcontainer-*` jobs passed.
+
+- **Head commit:** `81862e57dcb60abd0d349565a43decd7d99614f0`
+- **Run:** <https://github.com/samata-ml/workflow/actions/runs/51834130393>
+
+| Job                       | Job URL                                                                           | Runner, daemon and image architecture | Docker server | Result |
+| ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- | ------------- | ------ |
+| `devcontainer-amd64`      | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544280> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-arm64`      | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544802> | `aarch64`                             | 28.0.4        | PASS   |
+| `devcontainer-adoption`   | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160251880098> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-desktop`    | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544758> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-unattended` | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544637> | `x86_64`                              | 28.0.4        | PASS   |
+
+The adoption job's fixture index digest was `sha256:a7d1a51713b15d56ae9e7d4431c757ea0ea286d90dacc0738ad06e4eda07a6e8`, again a disposable fixture value and not a release digest. The required pull request checks also succeeded at that head. The desktop and unattended results cover those optional profiles on hosted `linux/amd64` only.
+
 ## Reuse in V1 publication
 
 Reuse these reviewed paths. Do not reimplement them in the publishing lane.
