@@ -1202,3 +1202,451 @@ jobs:
             cat "$RUNNER_TEMP/evidence.txt"
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
+
+  devcontainer-unattended:
+    name: devcontainer-unattended
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: x86_64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the locked base and the runner image
+        id: base_build
+        run: |
+          set -euo pipefail
+          docker build --pull --platform linux/amd64 --build-arg TOOLCHAIN_MODE=locked \
+            -t workflow-unattended-base devcontainer/base
+          docker build --platform linux/amd64 --build-arg BASE=workflow-unattended-base \
+            -t workflow-unattended:local devcontainer/unattended
+          docker compose version
+          # Resources with a similar name that no run owns: cleanup must leave them alone.
+          docker volume create workflow-unattended-decoy
+          docker network create workflow-unattended-decoy
+      - name: Run the egress checks
+        id: verify_egress
+        run: |
+          set -euo pipefail
+          scripts/dev/unattended verify-egress | tee "$RUNNER_TEMP/egress.txt"
+          grep -Fx 'RESULT PASS' "$RUNNER_TEMP/egress.txt"
+      - name: Build a synthetic bundle
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          source="$RUNNER_TEMP/source"
+          git init --quiet --initial-branch=main "$source"
+          cd "$source"
+          printf 'synthetic\n' >README.md
+          cat >package.json <<'JSON'
+          {"name": "synthetic", "version": "1.0.0", "private": true}
+          JSON
+          cat >package-lock.json <<'JSON'
+          {
+            "name": "synthetic",
+            "version": "1.0.0",
+            "lockfileVersion": 3,
+            "requires": true,
+            "packages": {"": {"name": "synthetic", "version": "1.0.0"}}
+          }
+          JSON
+          cat >check.py <<'PY'
+          import os, socket, sys
+          from pathlib import Path
+
+          status = dict(l.split(":", 1) for l in Path("/proc/self/status").read_text().splitlines())
+          assert os.getuid() != 0
+          assert int(status["CapEff"], 16) == 0 and int(status["CapBnd"], 16) == 0
+          assert status["NoNewPrivs"].strip() == "1"
+          assert not Path("/var/run/docker.sock").exists()
+          with socket.create_server(("127.0.0.1", 0)) as server:
+              socket.create_connection(server.getsockname(), timeout=5).close()
+          print("command-ran")
+          sys.exit(3)
+          PY
+          cat >edit.py <<'PY'
+          from pathlib import Path
+
+          Path("README.md").write_text("changed by the workload\n")
+          Path("untracked.txt").write_text("not exported\n")
+          PY
+          cat >secret.py <<'PY'
+          import hashlib, os, stat, sys
+          from pathlib import Path
+
+          path = Path(os.environ["WORKFLOW_SECRET_FILE"])
+          value = path.read_text()
+          info = path.stat()
+          assert stat.S_IMODE(info.st_mode) == 0o600 and info.st_uid == os.getuid()
+          assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+          mounts = [l.split() for l in Path("/proc/mounts").read_text().splitlines()]
+          assert [m[2] for m in mounts if m[1] == str(path.parent)] == ["tmpfs"]
+          assert hashlib.sha256(value.encode()).hexdigest() == sys.argv[1]
+          assert not any(value in v for v in os.environ.values())
+          assert not sys.stdin.read()
+          # Deliberately printed: the launcher must keep none of it.
+          print(value, flush=True)
+          print(value, file=sys.stderr, flush=True)
+          sys.exit(7)
+          PY
+          cat >host.py <<'PY'
+          import ipaddress, os, socket, sys
+          from urllib.parse import urlsplit
+
+          address, port = sys.argv[1], int(sys.argv[2])
+          proxy = urlsplit(os.environ["HTTPS_PROXY"]).hostname
+          gateway = str(ipaddress.ip_network(f"{proxy}/24", strict=False)[1])
+          failed = 0
+          for target in (address, gateway):
+              try:
+                  socket.create_connection((target, port), timeout=5).close()
+                  failed += 1
+                  print(f"reached {target}:{port}")
+              except ConnectionRefusedError:
+                  failed += 1
+                  print(f"refused, so the packet arrived: {target}:{port}")
+              except OSError as exc:
+                  print(f"blocked {target}:{port} {type(exc).__name__}")
+          sys.exit(failed)
+          PY
+          cat >loss.py <<'PY'
+          import os, socket, sys, time
+          from urllib.parse import urlsplit
+
+          url = urlsplit(os.environ["HTTPS_PROXY"])
+
+
+          def reachable(address, port):
+              try:
+                  socket.create_connection((address, port), timeout=3).close()
+                  return True
+              except OSError:
+                  return False
+
+
+          assert reachable(url.hostname, url.port), "proxy not reachable at the start"
+          print("proxy-ready", flush=True)
+          for _ in range(120):
+              if not reachable(url.hostname, url.port):
+                  break
+              time.sleep(1)
+          else:
+              sys.exit("the proxy never stopped")
+          for target in (("1.1.1.1", 443), ("2606:4700:4700::1111", 443), ("api.anthropic.com", 443)):
+              assert not reachable(*target), f"reached {target} without the proxy"
+          print("no-egress", flush=True)
+          PY
+          git add .
+          git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet -m synthetic
+          git bundle create "$RUNNER_TEMP/synthetic.bundle" main
+          git rev-parse HEAD >"$RUNNER_TEMP/commit"
+          sha256sum "$RUNNER_TEMP/synthetic.bundle" >"$RUNNER_TEMP/bundle.sha256"
+      - name: Run a command from the expected commit
+        id: command_run
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TEMP/source"
+          snapshot() {
+            git -C "$source" for-each-ref
+            git -C "$source" status --porcelain
+          }
+          snapshot >"$RUNNER_TEMP/source.before"
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 check.py \
+            >"$RUNNER_TEMP/command.txt" || status=$?
+          cat "$RUNNER_TEMP/command.txt"
+          [ "$status" = 3 ]
+          grep -Fx command-ran "$RUNNER_TEMP/command.txt"
+          snapshot | diff "$RUNNER_TEMP/source.before" -
+          sha256sum --check "$RUNNER_TEMP/bundle.sha256"
+      - name: Refuse a commit that the bundle does not hold
+        id: wrong_commit_refused
+        run: |
+          set -euo pipefail
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit 0000000000000000000000000000000000000000 -- python3 check.py \
+            >"$RUNNER_TEMP/wrong.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/wrong.txt"
+          [ "$status" = 125 ]
+          grep -F 'does not hold commit' "$RUNNER_TEMP/wrong.txt"
+          if grep -Fx command-ran "$RUNNER_TEMP/wrong.txt"; then exit 1; fi
+      - name: Refuse to start the workload without a guard
+        id: guard_unavailable_refused
+        run: |
+          set -euo pipefail
+          broken="$RUNNER_TEMP/broken-guard"
+          mkdir "$broken"
+          cp -R scripts devcontainer "$broken/"
+          printf '#!/bin/sh\nexit 1\n' >"$broken/devcontainer/unattended/guard.sh"
+          status=0
+          "$broken/scripts/dev/unattended" run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 check.py \
+            >"$RUNNER_TEMP/broken.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/broken.txt"
+          [ "$status" = 125 ]
+          grep -F 'unattended: docker compose' "$RUNNER_TEMP/broken.txt"
+          if grep -Fx command-ran "$RUNNER_TEMP/broken.txt"; then exit 1; fi
+      - name: Refuse to start the workload without a proxy
+        id: proxy_unavailable_refused
+        run: |
+          set -euo pipefail
+          broken="$RUNNER_TEMP/broken-proxy"
+          mkdir "$broken"
+          cp -R scripts devcontainer "$broken/"
+          printf 'raise SystemExit(1)\n' >"$broken/devcontainer/unattended/proxy.py"
+          status=0
+          "$broken/scripts/dev/unattended" run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 check.py \
+            >"$RUNNER_TEMP/broken.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/broken.txt"
+          [ "$status" = 125 ]
+          grep -F 'unattended: docker compose' "$RUNNER_TEMP/broken.txt"
+          if grep -Fx command-ran "$RUNNER_TEMP/broken.txt"; then exit 1; fi
+          # Rebuild the runner image from the reviewed files.
+          docker build --platform linux/amd64 --build-arg BASE=workflow-unattended-base \
+            -t workflow-unattended:local devcontainer/unattended
+      - name: Block listeners on the runner host and its private address
+        id: host_blocked
+        run: |
+          set -euo pipefail
+          address=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+          echo "runner address $address"
+          [ -n "$address" ]
+          mkdir "$RUNNER_TEMP/probe-root"
+          python3 -I -m http.server 8765 --bind 0.0.0.0 --directory "$RUNNER_TEMP/probe-root" >/dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          sleep 2
+          # Positive control: the listener answers on the address that the workload tries.
+          curl --silent --show-error --fail --max-time 5 "http://$address:8765/" >/dev/null
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 host.py "$address" 8765
+      - name: Start a run to inspect while it is alive
+        run: |
+          set -euo pipefail
+          nohup scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 loss.py \
+            >"$RUNNER_TEMP/loss.txt" 2>"$RUNNER_TEMP/loss.err" &
+          echo $! >"$RUNNER_TEMP/loss.pid"
+          for _ in $(seq 300); do
+            grep -Fxq proxy-ready "$RUNNER_TEMP/loss.txt" && exit 0
+            kill -0 "$(cat "$RUNNER_TEMP/loss.pid")" || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/loss.txt" "$RUNNER_TEMP/loss.err"
+          exit 1
+      - name: Inspect mounts, ports and capabilities
+        id: isolation_inspect
+        run: |
+          set -euo pipefail
+          containers=$(docker ps --format '{{.Names}}' --filter name=workflow-unattended- | sort)
+          echo "$containers"
+          [ "$(echo "$containers" | sed -E 's/.*-//' | tr '\n' ' ')" = 'guard proxy workload ' ]
+          for container in $containers; do
+            docker inspect --format '{{.Name}} user={{.Config.User}} cap_add={{.HostConfig.CapAdd}} cap_drop={{.HostConfig.CapDrop}} security={{.HostConfig.SecurityOpt}} ports={{json .HostConfig.PortBindings}} published={{json .NetworkSettings.Ports}}' \
+              "$container" | tee "$RUNNER_TEMP/inspect.txt"
+            grep -E 'ports=(\{\}|null) published=(\{\}|null)$' "$RUNNER_TEMP/inspect.txt"
+            docker inspect --format '{{range .Mounts}}{{println .Type .Destination}}{{end}}' "$container" \
+              | tee "$RUNNER_TEMP/mounts.txt"
+            if grep -E '^bind|docker\.sock' "$RUNNER_TEMP/mounts.txt"; then exit 1; fi
+          done
+          guard=$(echo "$containers" | grep -- '-guard$')
+          docker exec "$guard" cat /proc/1/status | grep -E '^Cap(Eff|Bnd|Prm):' | tee "$RUNNER_TEMP/guard.txt"
+          [ "$(grep -cE ':[[:space:]]+0{16}$' "$RUNNER_TEMP/guard.txt")" = 3 ]
+      - name: Dump the loaded IPv4 and IPv6 rules
+        id: rule_dump
+        run: |
+          set -euo pipefail
+          guard=$(docker ps --format '{{.Names}}' --filter name=workflow-unattended- | grep -- '-guard$')
+          docker exec "$guard" /usr/sbin/nft list ruleset | tee "$RUNNER_TEMP/rules.txt"
+          for table in 'table ip workflow_v4' 'table ip6 workflow_v6'; do
+            sed -n "/^$table {/,/^}/p" "$RUNNER_TEMP/rules.txt" | grep -F 'policy drop;'
+          done
+      - name: Stop the proxy and find no other way out
+        id: proxy_loss
+        run: |
+          set -euo pipefail
+          proxy=$(docker ps --format '{{.Names}}' --filter name=workflow-unattended- | grep -- '-proxy$')
+          docker logs "$proxy" 2>&1 | tail -n 5
+          docker stop "$proxy"
+          for _ in $(seq 180); do
+            kill -0 "$(cat "$RUNNER_TEMP/loss.pid")" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/loss.txt" "$RUNNER_TEMP/loss.err"
+          grep -Fx no-egress "$RUNNER_TEMP/loss.txt"
+          grep -Fx 'unattended: the command exited with 0' "$RUNNER_TEMP/loss.err"
+      - name: Refuse private and mixed DNS answers
+        id: dns_answers_refused
+        run: |
+          set -euo pipefail
+          script=$(cat <<'PY'
+          import socket, sys, threading
+
+          sys.path.insert(0, "/usr/local/lib/workflow-unattended")
+          import proxy
+
+          ANSWERS = {
+              "api.anthropic.com": ["10.1.2.3"],
+              "api.openai.com": ["1.1.1.1", "192.168.1.1"],
+              "generativelanguage.googleapis.com": ["169.254.169.254"],
+          }
+
+
+          def resolve(host, port, **_):
+              return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in ANSWERS[host]]
+
+
+          listener = socket.create_server(("127.0.0.1", 0))
+          threading.Thread(
+              target=proxy.serve, args=(listener, list(ANSWERS), resolve), daemon=True
+          ).start()
+          failed = 0
+          for host in ANSWERS:
+              with socket.create_connection(listener.getsockname(), timeout=5) as client:
+                  client.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+                  status = client.recv(64).split(b"\r\n")[0]
+              print(host, status.decode())
+              failed += b" 403 " not in status
+          sys.exit(failed)
+          PY
+          )
+          docker run --rm --pull never --network none workflow-unattended:local python3 -I -c "$script" \
+            2>&1 | tee "$RUNNER_TEMP/dns.txt"
+          [ "$(grep -c 'resolves to an address that is not public' "$RUNNER_TEMP/dns.txt")" = 3 ]
+      - name: Give a synthetic credential to one run only
+        id: secret_private
+        run: |
+          set -euo pipefail
+          sentinel="synthetic-$(openssl rand -hex 24)"
+          (umask 077; printf %s "$sentinel" >"$RUNNER_TEMP/credential")
+          digest=$(sha256sum "$RUNNER_TEMP/credential" | cut -d' ' -f1)
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" --secret-file "$RUNNER_TEMP/credential" \
+            -- python3 secret.py "$digest" >"$RUNNER_TEMP/secret.txt" 2>&1 || status=$?
+          if grep -Fq "$sentinel" "$RUNNER_TEMP/secret.txt"; then
+            echo "the credential reached the output" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/secret.txt"
+          [ "$status" = 7 ]
+          [ -z "$(docker ps --all --quiet --filter name=workflow-unattended-)" ]
+          if docker history --no-trunc workflow-unattended:local | grep -Fq "$sentinel"; then exit 1; fi
+          rm "$RUNNER_TEMP/credential"
+      - name: Refuse a patch export from a credentialled run
+        id: export_refused_with_secret
+        run: |
+          set -euo pipefail
+          printf synthetic >"$RUNNER_TEMP/credential"
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" --secret-file "$RUNNER_TEMP/credential" \
+            --patch-out "$RUNNER_TEMP/refused.patch" -- python3 edit.py || status=$?
+          [ "$status" = 2 ]
+          [ ! -e "$RUNNER_TEMP/refused.patch" ]
+      - name: Export the tracked diff to a new file
+        id: patch_export
+        run: |
+          set -euo pipefail
+          run() {
+            scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+              --commit "$(cat "$RUNNER_TEMP/commit")" --patch-out "$RUNNER_TEMP/workload.patch" \
+              -- python3 edit.py
+          }
+          run
+          cat "$RUNNER_TEMP/workload.patch"
+          grep -Fx '+changed by the workload' "$RUNNER_TEMP/workload.patch"
+          if grep -F untracked.txt "$RUNNER_TEMP/workload.patch"; then exit 1; fi
+          git -C "$RUNNER_TEMP/source" apply --check "$RUNNER_TEMP/workload.patch"
+          sha256sum --check "$RUNNER_TEMP/bundle.sha256"
+          sha256sum "$RUNNER_TEMP/workload.patch" >"$RUNNER_TEMP/patch.sha256"
+          status=0
+          run || status=$?
+          [ "$status" = 2 ]
+          sha256sum --check "$RUNNER_TEMP/patch.sha256"
+      - name: Check that only the runs' own resources were removed
+        id: cleanup_scoped
+        run: |
+          set -euo pipefail
+          [ -z "$(docker ps --all --quiet --filter name=workflow-unattended-)" ]
+          [ "$(docker volume ls --quiet --filter name=workflow-unattended)" = workflow-unattended-decoy ]
+          [ "$(docker network ls --format '{{.Name}}' --filter name=workflow-unattended)" = workflow-unattended-decoy ]
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-unattended
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_BASE_BUILD: ${{ steps.base_build.outcome }}
+          CHECK_VERIFY_EGRESS: ${{ steps.verify_egress.outcome }}
+          CHECK_COMMAND_RUN: ${{ steps.command_run.outcome }}
+          CHECK_WRONG_COMMIT_REFUSED: ${{ steps.wrong_commit_refused.outcome }}
+          CHECK_GUARD_UNAVAILABLE_REFUSED: ${{ steps.guard_unavailable_refused.outcome }}
+          CHECK_PROXY_UNAVAILABLE_REFUSED: ${{ steps.proxy_unavailable_refused.outcome }}
+          CHECK_HOST_BLOCKED: ${{ steps.host_blocked.outcome }}
+          CHECK_ISOLATION_INSPECT: ${{ steps.isolation_inspect.outcome }}
+          CHECK_RULE_DUMP: ${{ steps.rule_dump.outcome }}
+          CHECK_PROXY_LOSS: ${{ steps.proxy_loss.outcome }}
+          CHECK_DNS_ANSWERS_REFUSED: ${{ steps.dns_answers_refused.outcome }}
+          CHECK_SECRET_PRIVATE: ${{ steps.secret_private.outcome }}
+          CHECK_EXPORT_REFUSED_WITH_SECRET: ${{ steps.export_refused_with_secret.outcome }}
+          CHECK_PATCH_EXPORT: ${{ steps.patch_export.outcome }}
+          CHECK_CLEANUP_SCOPED: ${{ steps.cleanup_scoped.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-unattended:local uname -m) || image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "runner_image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "compose_version=$(docker compose version --short)"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.base_build=$(verdict "$CHECK_BASE_BUILD")"
+            echo "check.verify_egress=$(verdict "$CHECK_VERIFY_EGRESS")"
+            echo "check.command_run=$(verdict "$CHECK_COMMAND_RUN")"
+            echo "check.wrong_commit_refused=$(verdict "$CHECK_WRONG_COMMIT_REFUSED")"
+            echo "check.guard_unavailable_refused=$(verdict "$CHECK_GUARD_UNAVAILABLE_REFUSED")"
+            echo "check.proxy_unavailable_refused=$(verdict "$CHECK_PROXY_UNAVAILABLE_REFUSED")"
+            echo "check.host_blocked=$(verdict "$CHECK_HOST_BLOCKED")"
+            echo "check.isolation_inspect=$(verdict "$CHECK_ISOLATION_INSPECT")"
+            echo "check.rule_dump=$(verdict "$CHECK_RULE_DUMP")"
+            echo "check.proxy_loss=$(verdict "$CHECK_PROXY_LOSS")"
+            echo "check.dns_answers_refused=$(verdict "$CHECK_DNS_ANSWERS_REFUSED")"
+            echo "check.secret_private=$(verdict "$CHECK_SECRET_PRIVATE")"
+            echo "check.export_refused_with_secret=$(verdict "$CHECK_EXPORT_REFUSED_WITH_SECRET")"
+            echo "check.patch_export=$(verdict "$CHECK_PATCH_EXPORT")"
+            echo "check.cleanup_scoped=$(verdict "$CHECK_CLEANUP_SCOPED")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

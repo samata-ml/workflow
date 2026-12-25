@@ -160,3 +160,7 @@ No image or bundle is published yet. The [release handoff](devcontainer-release-
 ## Desktop SSH access
 
 A maintainer can opt in to SSH access for a desktop client with `scripts/dev/desktop`. It is separate from the contributor container, which stays as described above. See [desktop SSH access](desktop-agents.md).
+
+## Unattended runs
+
+A maintainer can run one command on a disposable copy of a bundle with restricted network access with `scripts/dev/unattended`. It is separate from the contributor container. See [unattended runs](unattended-dev-containers.md).

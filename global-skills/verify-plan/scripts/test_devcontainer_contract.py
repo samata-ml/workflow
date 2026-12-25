@@ -1071,6 +1071,346 @@ class DesktopTest(TemporaryCase):
         )
 
 
+UNATTENDED = ROOT / "scripts" / "dev" / "unattended"
+UNATTENDED_IMAGE = ROOT / "devcontainer" / "unattended"
+# The launcher requires Linux; present it as such to the real entry point on any test host.
+AS_LINUX = (
+    "import runpy, subprocess, sys; sys.platform = 'linux'; sys.argv = sys.argv[1:]; "
+    "runpy.run_path(sys.argv[0], run_name='__main__')"
+)
+
+FAKE_RUNNER_DOCKER = """#!{python}
+import json, os, sys, time
+args = sys.argv[1:]
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+store = os.environ["FAKE_STATE"]
+
+def resources():
+    try:
+        with open(store) as handle:
+            return set(json.load(handle))
+    except FileNotFoundError:
+        return set()
+
+def keep(add=None, remove=None):
+    state = resources()
+    state.add(add) if add else state.discard(remove)
+    with open(store, "w") as handle:
+        json.dump(sorted(state), handle)
+
+def finish(step, code=0):
+    if os.environ.get("FAKE_HANG") == step:
+        open(store + ".hanging", "w").close()
+        time.sleep(60)
+    if os.environ.get("FAKE_FAIL") == step:
+        sys.exit("fake docker: " + step + " failed")
+    sys.exit(code)
+
+verb = args[0]
+if verb == "context":
+    print("unix:///var/run/docker.sock")
+elif verb == "version":
+    print(os.environ.get("FAKE_VERSION", "28.0.4"))
+elif verb == "compose" and "up" in args:
+    keep(add="compose:" + args[2])
+    finish("up")
+elif verb == "compose" and "down" in args:
+    keep(remove="compose:" + args[2])
+elif verb == "volume" and args[1] == "create":
+    keep(add="volume:" + args[-1])
+elif verb == "volume" and args[1] == "rm":
+    keep(remove="volume:" + args[-1])
+elif verb == "rm":
+    keep(remove="container:" + args[-1])
+elif verb == "run":
+    name = args[args.index("--name") + 1]
+    role = name.rsplit("-", 1)[1]
+    keep(add="container:" + name)
+    if role == "stage":
+        sys.stdin.buffer.read()
+    if role == "workload" and "--interactive" in args:
+        with open(store + ".stdin", "wb") as handle:
+            handle.write(sys.stdin.buffer.read())
+        print("the workload printed " + open(store + ".stdin").read(), flush=True)
+    elif role == "workload":
+        print(os.environ.get("FAKE_PROBES", ""), flush=True)
+    if role == "export":
+        print("diff --git a/README.md b/README.md", flush=True)
+    if os.environ.get("FAKE_HANG") != role:
+        keep(remove="container:" + name)
+    finish(role, int(os.environ.get("FAKE_EXIT", "0")) if role == "workload" else 0)
+finish(verb)
+"""
+
+
+class UnattendedTest(TemporaryCase):
+    """The real scripts/dev/unattended with a fake docker on PATH."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "docker").write_text(FAKE_RUNNER_DOCKER.format(python=sys.executable))
+        (self.bin / "docker").chmod(0o755)
+        (self.tmp / "home").mkdir()
+        self.bundle = self.file("reviewed.bundle", "synthetic bundle\n")
+        self.log = self.tmp / "log"
+        self.store = self.tmp / "state.json"
+        self.env = {
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(self.tmp / "home"),
+            # The launcher builds its synthetic bundle in a temporary directory.
+            "TMPDIR": str(self.tmp),
+            "FAKE_LOG": str(self.log),
+            "FAKE_STATE": str(self.store),
+        }
+        self.start = ("run", "--bundle", self.bundle, "--commit", "a" * 40)
+
+    def command(self, *argv: str) -> list[str]:
+        return [sys.executable, "-B", "-c", AS_LINUX, str(UNATTENDED), *argv]
+
+    def run_unattended(self, *argv: str, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            self.command(*argv),
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def calls(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def resources(self) -> list[str]:
+        return json.loads(self.store.read_text()) if self.store.exists() else []
+
+    def workload_call(self) -> str:
+        return next(c for c in self.calls() if c.startswith("run ") and "-workload " in c)
+
+    def assert_nothing_left(self) -> None:
+        self.assertEqual(self.resources(), [])
+        self.assertEqual(list(self.tmp.glob(".patch-*")), [])
+
+    def test_loading_the_module_does_nothing(self) -> None:
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("child started")):
+            load_script(UNATTENDED)
+
+    def test_usage_errors_make_no_docker_call(self) -> None:
+        self.assertEqual(self.run_unattended("--help").returncode, 0)
+        existing = self.file("existing.patch", "kept\n")
+        secret = self.file("secret", "value\n")
+        out = str(self.tmp / "new.patch")
+        for argv in (
+            (),
+            ("run", "--commit", "a" * 40, "--", "true"),
+            ("run", "--bundle", self.bundle, "--", "true"),
+            self.start,
+            (*self.start, "--"),
+            ("run", "--bundle", self.bundle, "--commit", "a" * 12, "--", "true"),
+            (*self.start, "--secret-file", secret, "--patch-out", out, "--", "true"),
+            (*self.start, "--patch-out", existing, "--", "true"),
+            ("verify-egress", "--", "true"),
+        ):
+            with self.subTest(argv=argv):
+                result = self.run_unattended(*argv)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("usage:", result.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(Path(existing).read_text(), "kept\n")
+
+    def test_the_workload_status_is_returned_and_its_arguments_pass_unread(self) -> None:
+        result = self.run_unattended(*self.start, "--", "--help", "--", "x", FAKE_EXIT="3")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        call = self.workload_call()
+        self.assertTrue(call.endswith("workflow-unattended:local --help -- x"), call)
+        for argument in (
+            "--user vscode",
+            "--cap-drop ALL",
+            "--security-opt no-new-privileges",
+            "--log-driver none",
+            "--network container:workflow-unattended-",
+            "--env HTTPS_PROXY=http://10.213.",
+        ):
+            self.assertIn(argument, call)
+        for forbidden in ("type=bind", "docker.sock", "--publish", "--privileged"):
+            self.assertNotIn(forbidden, "\n".join(self.calls()))
+        self.assert_nothing_left()
+
+    def test_launcher_failures_exit_125_before_the_workload(self) -> None:
+        cases = {
+            "bundle or commit verification": {"FAKE_FAIL": "stage"},
+            "guard or proxy readiness": {"FAKE_FAIL": "up"},
+            "old Engine": {"FAKE_VERSION": "27.5.1"},
+            "remote daemon": {"DOCKER_HOST": "tcp://192.0.2.1:2375"},
+        }
+        for label, env in cases.items():
+            with self.subTest(label):
+                self.log.unlink(missing_ok=True)
+                result = self.run_unattended(*self.start, "--", "true", **env)
+                self.assertEqual(result.returncode, 125, result.stderr)
+                self.assertNotIn("-workload ", "\n".join(self.calls()))
+                self.assert_nothing_left()
+
+    def test_a_credential_arrives_on_stdin_and_its_output_is_suppressed(self) -> None:
+        sentinel = "synthetic-sentinel-0123456789"
+        secret = self.file("secret", sentinel)
+        result = self.run_unattended(*self.start, "--secret-file", secret, "--", "true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(f"{self.store}.stdin").read_text(), sentinel)
+        self.assertNotIn(sentinel, result.stdout + result.stderr + "\n".join(self.calls()))
+        self.assertIn("--tmpfs /run/workflow-secret:", self.workload_call())
+        self.assert_nothing_left()
+
+    def test_a_patch_is_exported_to_a_new_file_only(self) -> None:
+        out = self.tmp / "new.patch"
+        result = self.run_unattended(*self.start, "--patch-out", str(out), "--", "true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(out.read_text().startswith("diff --git"))
+        export = next(c for c in self.calls() if "-export " in c and c.startswith("run "))
+        self.assertIn("--network none", export)
+        self.assert_nothing_left()
+
+    def test_a_failed_export_leaves_no_partial_patch(self) -> None:
+        out = self.tmp / "new.patch"
+        result = self.run_unattended(
+            *self.start, "--patch-out", str(out), "--", "true", FAKE_FAIL="export"
+        )
+        self.assertEqual(result.returncode, 125, result.stderr)
+        self.assertFalse(out.exists())
+        self.assert_nothing_left()
+
+    def test_a_workload_over_its_limit_is_removed(self) -> None:
+        unattended = load_script(UNATTENDED)
+        config = {**unattended.load_config(), "workloadTimeoutSeconds": 2}
+        unattended.load_config = lambda: config
+        out = self.tmp / "new.patch"
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {**self.env, "FAKE_HANG": "workload"}, clear=True):
+            with mock.patch.object(sys, "platform", "linux"), contextlib.redirect_stderr(err):
+                code = unattended.main([*self.start, "--patch-out", str(out), "--", "true"])
+        self.assertEqual(code, 125)
+        self.assertIn("docker run timed out", err.getvalue())
+        self.assertFalse(out.exists())
+        self.assert_nothing_left()
+
+    def test_an_interrupt_or_termination_removes_the_run(self) -> None:
+        secret = self.file("secret", "value")
+        for number, extra in (
+            (signal.SIGINT, ("--secret-file", secret)),
+            (signal.SIGTERM, ("--patch-out", str(self.tmp / "new.patch"))),
+        ):
+            with self.subTest(number.name):
+                hanging = Path(f"{self.store}.hanging")
+                hanging.unlink(missing_ok=True)
+                process = subprocess.Popen(
+                    self.command(*self.start, *extra, "--", "true"),
+                    env={**self.env, "FAKE_HANG": "workload"},
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                self.addCleanup(process.kill)
+                deadline = time.monotonic() + 30
+                while not hanging.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(hanging.exists())
+                process.send_signal(number)
+                _, stderr = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 125, stderr)
+                self.assertIn("interrupted", stderr)
+                self.assertFalse((self.tmp / "new.patch").exists())
+                self.assert_nothing_left()
+
+    def test_verify_egress_reports_every_probe_and_fails_a_missing_one(self) -> None:
+        probes = load_script(UNATTENDED).PROBES
+        complete = "\n".join(f"PASS {name}" for name in probes)
+        for label, lines, verdict, code in (
+            ("complete", complete, "PASS", 0),
+            ("missing", "\n".join(complete.split("\n")[1:]), "FAIL", 1),
+            ("failed", complete.replace("PASS loopback", "FAIL loopback"), "FAIL", 1),
+        ):
+            with self.subTest(label):
+                result = self.run_unattended("verify-egress", FAKE_PROBES=lines)
+                self.assertEqual(result.returncode, code, result.stderr)
+                printed = result.stdout.splitlines()
+                self.assertEqual([line.split()[1] for line in printed[:-1]], list(probes))
+                self.assertEqual(printed[-1], f"RESULT {verdict}")
+                self.assert_nothing_left()
+
+    def test_the_launcher_expects_the_probes_the_image_runs(self) -> None:
+        probe = load_script(UNATTENDED_IMAGE / "probe.py")
+        self.assertEqual(load_script(UNATTENDED).PROBES, tuple(probe.PROBES))
+
+    def test_the_proxy_allows_only_reviewed_names_on_443(self) -> None:
+        proxy = load_script(UNATTENDED_IMAGE / "proxy.py")
+        config = json.loads((UNATTENDED_IMAGE / "config.json").read_text(encoding="utf-8"))
+        allowed = config["allowedHosts"]
+        self.assertEqual(
+            allowed,
+            ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"],
+        )
+        head = b"CONNECT API.openai.com:443 HTTP/1.1\r\n\r\n"
+        self.assertEqual(proxy.allowed_host(head, allowed), "api.openai.com")
+        for line in (
+            "GET http://api.openai.com/ HTTP/1.1",
+            "CONNECT api.openai.com HTTP/1.1",
+            "CONNECT api.openai.com:80 HTTP/1.1",
+            "CONNECT user@api.openai.com:443 HTTP/1.1",
+            "CONNECT api.openai.com.:443 HTTP/1.1",
+            "CONNECT example.com:443 HTTP/1.1",
+            "CONNECT 1.1.1.1:443 HTTP/1.1",
+            "CONNECT [2606:4700:4700::1111]:443 HTTP/1.1",
+        ):
+            with self.subTest(line), self.assertRaises(proxy.Denied):
+                proxy.allowed_host(f"{line}\r\n\r\n".encode(), allowed)
+
+    def test_the_proxy_refuses_any_answer_that_is_not_public(self) -> None:
+        proxy = load_script(UNATTENDED_IMAGE / "proxy.py")
+
+        def answers(*addresses: str):
+            return lambda *_args, **_kwargs: [(None, None, None, "", (a, 443)) for a in addresses]
+
+        public = ("1.1.1.1", "2606:4700:4700::1111")
+        self.assertEqual(proxy.public_addresses("api.openai.com", answers(*public)), list(public))
+        for address in (
+            "10.0.0.1",
+            "172.17.0.1",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "224.0.0.1",
+            "0.0.0.0",
+            "::1",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:10.0.0.1",
+        ):
+            for found in ((address,), (public[0], address)):
+                with self.subTest(found=found), self.assertRaises(proxy.Denied):
+                    proxy.public_addresses("api.openai.com", answers(*found))
+
+    def test_the_guard_and_compose_files_keep_the_restrictions(self) -> None:
+        guard = (UNATTENDED_IMAGE / "guard.sh").read_text(encoding="utf-8")
+        for table in ("table ip workflow_v4", "table ip6 workflow_v6"):
+            self.assertIn(table, guard)
+        self.assertEqual(guard.count("policy drop;"), 2)
+        self.assertLess(guard.index("127.0.0.11 drop"), guard.index('oifname "lo" accept'))
+        self.assertIn("--bounding-set=-all", guard)
+        compose = (UNATTENDED_IMAGE / "compose.yaml").read_text(encoding="utf-8")
+        self.assertIn("internal: true", compose)
+        for word in ("ports:", "volumes:", "privileged", "docker.sock", "network_mode: host"):
+            self.assertNotIn(word, compose)
+        ignored = (UNATTENDED_IMAGE / ".dockerignore").read_text(encoding="utf-8").split()
+        self.assertEqual(ignored[0], "*")
+        self.assertEqual(
+            {name[1:] for name in ignored[1:]},
+            {p.name for p in UNATTENDED_IMAGE.iterdir()} - {"compose.yaml"},
+        )
+
+
 class ContainerHomeTest(unittest.TestCase):
     def test_no_published_file_names_the_container_home(self) -> None:
         """Inside the container it is the running user's home, so the release scan would fail."""
@@ -1199,6 +1539,31 @@ class WorkflowTest(unittest.TestCase):
             "wrong_uid_refused",
             "changed_identity_refused",
             "clone_unchanged",
+        ):
+            with self.subTest(check):
+                self.assertIn(f"\n        id: {check}\n", job)
+                self.assertIn(f"${{{{ steps.{check}.outcome }}}}", job)
+                self.assertIn(f'echo "check.{check}=', job)
+
+    def test_unattended_job(self) -> None:
+        job = self.jobs["devcontainer-unattended"]
+        for check in (
+            "arch_guard",
+            "base_build",
+            "verify_egress",
+            "command_run",
+            "wrong_commit_refused",
+            "guard_unavailable_refused",
+            "proxy_unavailable_refused",
+            "host_blocked",
+            "isolation_inspect",
+            "rule_dump",
+            "proxy_loss",
+            "dns_answers_refused",
+            "secret_private",
+            "export_refused_with_secret",
+            "patch_export",
+            "cleanup_scoped",
         ):
             with self.subTest(check):
                 self.assertIn(f"\n        id: {check}\n", job)
