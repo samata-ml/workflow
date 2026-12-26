@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Repository-owned setup run by the Dev Container after it is created.
+# Usage: scripts/dev/container-setup [--help]
+# Run from an ordinary clone. Re-running it must change no tracked file, ref or existing setting.
+set -euo pipefail
+
+usage="usage: scripts/dev/container-setup [--help]"
+
+fail() {
+	echo "container-setup: $1" >&2
+	exit 1
+}
+
+if [[ $# -gt 0 ]]; then
+	if [[ $# -eq 1 && $1 == --help ]]; then
+		echo "$usage"
+		exit 0
+	fi
+	echo "$usage" >&2
+	exit 2
+fi
+
+root=$(git rev-parse --show-toplevel) || fail "not a usable Git clone"
+cd "$root"
+[[ -d .git ]] || fail "$root is not an ordinary clone; clone the repository again"
+
+# Replace this with the repository's own frozen dependency install.
+if [[ -f package-lock.json ]]; then
+	timeout 600 npm ci || fail "npm ci failed or exceeded 600 seconds"
+fi
+
+# Enable a tracked hook only when the clone has no hooks path of its own.
+status=0
+git config --get core.hooksPath >/dev/null || status=$?
+case $status in
+0) ;;
+1) if [[ -d .githooks ]]; then git config --local core.hooksPath .githooks; fi ;;
+*) fail "git config failed while reading core.hooksPath" ;;
+esac

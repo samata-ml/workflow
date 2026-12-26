@@ -10,6 +10,8 @@ A maintainer labels an issue `accepted` when its scope is approved. No pull requ
 
 Fork the repository, make a branch and open a pull request against the default branch. [FORKS.md](FORKS.md) sets out the terms for forks.
 
+Run `bun run verify` before you open the pull request. The [Dev Container guide](docs/dev-containers.md) sets up a standalone clone with every tool it needs; read its note on credentials before you open code from a fork you do not trust.
+
 ## Licence and contribution terms
 
 The project's original work is distributed under the Apache License 2.0 (see [LICENSE](LICENSE)). Contributions are covered by the submission terms in Section 5 of that licence. The DCO sign-off additionally certifies that you have the right to submit the contribution. Retain applicable attribution and identify any third-party material and its terms when proposing a change. The [third-party inventory](THIRD_PARTY_NOTICES.md) records the release's dependency and redistribution scope.

@@ -1,0 +1,7 @@
+{
+	"allowedHosts": ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"],
+	"proxyPort": 3128,
+	"workloadTimeoutSeconds": 3600,
+	"workloadMemory": "4g",
+	"workloadPidsLimit": 1024
+}
