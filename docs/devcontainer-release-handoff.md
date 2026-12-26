@@ -44,18 +44,18 @@ The lock also pins the Debian base image by digest, the snapshot `20261221T00000
 
 One later run at one head of the plan branch, which contains the [legacy retirement procedure](devcontainer-retirement.md). All five `devcontainer-*` jobs passed.
 
-- **Head commit:** `81862e57dcb60abd0d349565a43decd7d99614f0`
-- **Run:** <https://github.com/samata-ml/workflow/actions/runs/51834130393>
+- **Head commit:** `b0e2f951b00cc9e649eab1f48f68c520eaa70025`
+- **Run:** <https://github.com/samata-ml/workflow/actions/runs/51941237827>
 
 | Job                       | Job URL                                                                           | Runner, daemon and image architecture | Docker server | Result |
 | ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- | ------------- | ------ |
-| `devcontainer-amd64`      | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544280> | `x86_64`                              | 28.0.4        | PASS   |
-| `devcontainer-arm64`      | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544802> | `aarch64`                             | 28.0.4        | PASS   |
-| `devcontainer-adoption`   | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160251880098> | `x86_64`                              | 28.0.4        | PASS   |
-| `devcontainer-desktop`    | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544758> | `x86_64`                              | 28.0.4        | PASS   |
-| `devcontainer-unattended` | <https://github.com/samata-ml/workflow/actions/runs/51834130393/job/160249544637> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-amd64`      | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073623> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-arm64`      | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073672> | `aarch64`                             | 28.0.4        | PASS   |
+| `devcontainer-adoption`   | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160594286744> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-desktop`    | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073285> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-unattended` | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073669> | `x86_64`                              | 28.0.4        | PASS   |
 
-The adoption job's fixture index digest was `sha256:a7d1a51713b15d56ae9e7d4431c757ea0ea286d90dacc0738ad06e4eda07a6e8`, again a disposable fixture value and not a release digest. The required pull request checks also succeeded at that head. The desktop and unattended results cover those optional profiles on hosted `linux/amd64` only.
+The adoption job's fixture index digest was `sha256:e6f367940420d718819676b8b9763c795c583180fd16bbf576beb787a9c281f8`, again a disposable fixture value and not a release digest. The required pull request checks also succeeded at that head. The desktop and unattended results cover those optional profiles on hosted `linux/amd64` only.
 
 ## Reuse in V1 publication
 
