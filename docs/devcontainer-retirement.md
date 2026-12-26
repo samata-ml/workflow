@@ -83,7 +83,7 @@ Contributor commits stay in the clone. Desktop SSH host-key and account-state vo
 
 ## Rehearsal
 
-The rehearsal runs on an arm64 Mac with Docker Desktop. It needs git, Bun, Python 3.11 or newer and Node, and it makes no architecture claim. It works only in disposable clones with synthetic plans and a synthetic ledger, so it reads no private data. Start from a standalone clone that no other session is using, at the reviewed revision:
+The rehearsal runs on an arm64 Mac with Docker Desktop. It needs git, Bun, Python 3.11 or newer, Node with npm, the hook's `dprint` and Ruff, and access to the npm registry, and it makes no architecture claim. It works only in disposable clones with synthetic plans and a synthetic ledger, so it reads no private data. Start from a standalone clone that no other session is using, at the reviewed revision:
 
 ```sh
 git clone --no-local <checkout> <new directory>/original
@@ -94,4 +94,4 @@ python3 -I -B <new directory>/original/templates/devcontainer/fixtures/legacy.py
 
 It prints a `workflow-legacy-rehearsal v1` block, also saved as `evidence.txt` beside the full `rehearsal.log` in the work directory. It runs `bun run verify` four times, so allow for that.
 
-In one clone it opens the contributor container with an empty Docker configuration and no agent or Git identity, confirms the ordinary clone, the hook setting from `post-create`, the image's formatters and the absence of skill links, and verifies. In a second, pinned clone with a linked worktree and the manual hook step it verifies a synthetic approved plan, an archived citation and the `plans:check` and `git:status` wrappers. It observes a hold for a broken protected link and another for a missing disposition, applies and reverts the fixture cutover, verifies both paths again, and checks that contributor commits, evidence refs and worktree registrations are unchanged. It removes only its own container.
+In one clone it opens the contributor container with an empty Docker configuration and no agent or Git identity, confirms the ordinary clone, the hook setting from `post-create`, the image's formatters and the absence of skill links, and verifies. In a second, pinned clone with the legacy `npm ci`, a linked worktree and the manual hook step it verifies a synthetic approved plan, an archived citation and the `plans:check` and `git:status` wrappers. It observes a hold for a broken protected link and another for a missing disposition, applies and reverts the fixture cutover, verifies both paths again, and checks that contributor commits, evidence refs and worktree registrations are unchanged. It removes only its own container.

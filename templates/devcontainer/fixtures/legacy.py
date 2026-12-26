@@ -4,8 +4,8 @@
     legacy.py rehearse --source CLONE --work NEW_DIR
     legacy.py check --ledger FILE --checkout CLONE
 
-`rehearse` needs git, Bun, Python 3, Node with npx and a local Docker daemon. It works only in
-disposable clones under NEW_DIR and prints one evidence block. `check` reads a cut ledger and
+`rehearse` needs git, Bun, Python 3, Node with npm and npx, and a local Docker daemon. It works
+only in disposable clones under NEW_DIR and prints one evidence block. `check` reads a cut ledger and
 the protected documents it names, and prints a HOLD line for each unresolved item. Both exit 1
 on any failure or hold and 2 on a usage error.
 """
@@ -297,9 +297,11 @@ class Rehearsal:
         self.git(target, "checkout", "--quiet", "--detach", revision)
 
     def prepare_private(self, revision: str) -> None:
-        """The pinned legacy checkout: synthetic plans, the manual hook step and a worktree."""
+        """The pinned legacy checkout: host install, synthetic plans, hook step and a worktree."""
         private = self.private
         self.clone(private, revision)
+        # The legacy host install; the linked worktree uses the primary checkout's Prettier.
+        self.run("npm", "ci", cwd=private, timeout=600)
         self.git(private, "checkout", "--quiet", "-B", "plan/rehearsal-inflight")
         for name, text in ((PLAN, INFLIGHT), (ARCHIVE, ARCHIVED), (CITED, EVIDENCE)):
             (private / name).parent.mkdir(parents=True, exist_ok=True)

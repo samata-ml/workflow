@@ -1444,6 +1444,10 @@ if sys.argv[1:] == ["run", "verify"]:
     sys.exit(0)
 os.execv(os.environ["REAL_BUN"], ["bun", *sys.argv[1:]])
 """
+LEGACY_NPM = """#!/bin/sh
+[ "$*" = ci ] || exit 2
+pwd >> "$FAKE_INSTALLS"
+"""
 LEGACY_DOCKER = """#!/bin/sh
 case "$1" in
 context) echo unix:///nonexistent/docker.sock ;;
@@ -1517,10 +1521,12 @@ class LegacyTest(TemporaryCase):
                     legacy.main(argv)
                 self.assertEqual(raised.exception.code, 2)
 
+    @unittest.skipIf((ROOT / legacy.PLAN).exists(), "a rehearsal's private lane cannot nest one")
     def test_the_rehearsal_runs_and_leaves_its_source_alone(self) -> None:
         fake = self.tmp / "bin"
         fake.mkdir()
         scripts = {"npx": LEGACY_NPX, "bun": LEGACY_BUN, "docker": LEGACY_DOCKER}
+        scripts |= {"npm": LEGACY_NPM}
         scripts |= {"dprint": "#!/bin/sh\n", "ruff": "#!/bin/sh\n"}
         for name, text in scripts.items():
             (fake / name).write_text(text, encoding="utf-8")
@@ -1534,6 +1540,7 @@ class LegacyTest(TemporaryCase):
             "FAKE_HOME": str(home),
             "FAKE_STATE": str(self.tmp / "state.json"),
             "FAKE_VERIFIES": str(self.tmp / "verifies.txt"),
+            "FAKE_INSTALLS": str(self.tmp / "installs.txt"),
             "GIT_CONFIG_GLOBAL": os.devnull,
         }
         # A private original: other sessions may move this repository's refs meanwhile.
@@ -1560,6 +1567,9 @@ class LegacyTest(TemporaryCase):
         self.assertIn("result=PASS", block)
         self.assertNotIn("=FAIL", block)
         self.assertEqual(block.count("\ncheck."), 12, block)
+        # The private lane's primary checkout gets the host install before it verifies.
+        installed = (self.tmp / "installs.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([Path(line).name for line in installed], ["private"])
         # Both lanes verify, before and after the revert.
         verified = (self.tmp / "verifies.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual(
