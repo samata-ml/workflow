@@ -62,4 +62,4 @@ It runs the same path with a synthetic bundle and prints one `PASS` or `FAIL` li
 
 ## What has been exercised
 
-The reference is the hosted `devcontainer-unattended` job on native `linux/amd64` with Docker Engine and Compose, using synthetic bundles and a synthetic credential. No run is recorded here yet. macOS with Docker Desktop, Windows and `linux/arm64` are not exercised and are not supported.
+The reference is the hosted `devcontainer-unattended` job on native `linux/amd64` with Docker Engine and Compose, using synthetic bundles and a synthetic credential. The [recorded run](https://github.com/samata-ml/workflow/actions/runs/52012260731/job/160817143829) passed at head `19edaecb697d797cb76c4a3ab8eab70dc93bdf42` on runner image `ubuntu24 20261129.29.1` with Docker server `28.0.4` and Compose `2.38.2`. macOS with Docker Desktop, Windows and `linux/arm64` are not exercised and are not supported.
