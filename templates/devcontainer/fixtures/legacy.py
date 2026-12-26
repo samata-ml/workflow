@@ -473,9 +473,9 @@ class Rehearsal:
         self.up("--remove-existing-container")
         self.inside('test -z "${WORKFLOW_CUTOVER:-}"')
 
-    def kept(self, contributed: str) -> None:
+    def kept(self, contributed: str, work: str) -> None:
         self.git(self.public, "merge-base", "--is-ancestor", contributed, "HEAD")
-        if (self.public / "rehearsal-work.txt").read_text() != "contributor work\n":
+        if (self.public / "rehearsal-work.txt").read_text() != work:
             raise Failed("the contributor's work changed")
 
     def unchanged(self, before: tuple[str, str]) -> None:
@@ -509,13 +509,16 @@ class Rehearsal:
         try:
             self.step("contributor_up", self.up)
             self.step("contributor_verify", self.verify_contributor)
-            (self.public / "rehearsal-work.txt").write_text("contributor work\n")
+            # Names the revision: a source that is itself a rehearsal's contributor clone
+            # already holds this file, and the commit needs a change.
+            work = f"contributor work on {revision}\n"
+            (self.public / "rehearsal-work.txt").write_text(work)
             contributed = self.commit_inside("contributor work", "rehearsal-work.txt")
             self.step("cutover_applied", lambda: self.cutover(revision))
             self.step("cutover_reverted", lambda: self.revert(original))
             self.step("contributor_verify_after_revert", self.verify_contributor)
             self.step("private_verify_after_revert", self.verify_private)
-            self.step("contributor_commit_kept", lambda: self.kept(contributed))
+            self.step("contributor_commit_kept", lambda: self.kept(contributed, work))
             self.step("source_and_evidence_unchanged", lambda: self.unchanged(before))
         finally:
             self.remove_containers()

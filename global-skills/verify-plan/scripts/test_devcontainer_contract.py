@@ -1584,6 +1584,17 @@ class LegacyTest(TemporaryCase):
             check=False,
         )
         self.assertEqual(again.returncode, 2)
+        # The contributor lane verifies its own clone, which by then holds the contributor's
+        # work: a rehearsal nested there takes that clone as its source.
+        nested = subprocess.run(
+            [*argv, "--source", str(work / "public"), "--work", str(self.tmp / "nested")],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+        )
+        self.assertEqual(nested.returncode, 0, nested.stdout + nested.stderr)
 
 
 class ContainerHomeTest(unittest.TestCase):
