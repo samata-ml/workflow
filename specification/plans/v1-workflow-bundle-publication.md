@@ -36,7 +36,7 @@
 
 ## Required reading
 
-- [Dev Container migration](dev-container-migration.md) and its reviewed distribution handoff. Its handoff gates only the image release. Partial validator work establishes neither a native build nor a verified handoff.
+- [Dev Container migration](archive/dev-container-migration.md) and its reviewed distribution handoff. Its handoff gates only the image release. Partial validator work establishes neither a native build nor a verified handoff.
 - [Governance bootstrap](governance-repository-bootstrap.md), [PR/CI plan](archive/github-pull-requests-and-ci.md) and V1 cut.
 
 ## Codebase context
@@ -106,7 +106,7 @@ A release manifest records the public hub full commit SHA, OCI index digest and 
 
 - **Blocking:** None
 - **Non-blocking:** Hold the image release until the migration supplies the verified contributor handoff. The bundle release needs only the maintainer's approval of the real root and release. Desktop, unattended and retirement work gate neither.
-- **Non-blocking:** [Dev Container migration](dev-container-migration.md) still names `ghcr.io/samata-ml/agent-workflow-devcontainer` and defers to this plan for the V1 name. A maintainer wording amendment can align it.
+- **Non-blocking:** [Dev Container migration](archive/dev-container-migration.md) still names `ghcr.io/samata-ml/agent-workflow-devcontainer` and defers to this plan for the V1 name. A maintainer wording amendment can align it.
 - **Non-blocking:** Verify keyless signing and artifact attestation for a public repository on the Team plan against GitHub's documentation before T1, and record the result.
 
 ## Escalations
