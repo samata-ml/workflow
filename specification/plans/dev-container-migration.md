@@ -1,6 +1,6 @@
 # Dev Container migration
 
-**Status:** ready | **Updated:** 2026-12-25T11:49:09Z
+**Status:** ready | **Updated:** 2026-12-26T22:03:00Z
 **Authors:** Codex (GPT-6), Codex (gpt-6.2-sol), Claude Code (Claude Sonnet 5.5), Claude Code (claude-opus-5-5) | **Created:** 2026-11-28T15:22:43Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-23T20:24:22Z | **Verification:** approved
 **Verified hash:** sha256:5be478c11e3336c29a0e4092e65cb50a774cf4596de88de5c29e3f1fed1e1e63
@@ -102,8 +102,8 @@
 
 ## Specification changes
 
-- [ ] `specification/README.md` links to the container contributor and adoption guide. It describes the contributor container verification entry point and the continued use of the current lifecycle for existing plans. The V1 plan retains ownership of the public cut and policy pin.
-- [ ] `specification/README.md` links to the legacy-lane retirement procedure and explains which evidence protects existing plans during the public cut.
+- [x] `specification/README.md` links to the container contributor and adoption guide. It describes the contributor container verification entry point and the continued use of the current lifecycle for existing plans. The V1 plan retains ownership of the public cut and policy pin.
+- [x] `specification/README.md` links to the legacy-lane retirement procedure and explains which evidence protects existing plans during the public cut.
 
 ## Implementation tasks
 
@@ -219,12 +219,12 @@
 - **Must not touch:** `AGENTS.md`, `docs/consumer-adoption.md`, `docs/isolated-session-profile.md`, `scripts/dev/profile-skills.py`, `global-skills/implement/scripts/git_land.py`, `.github/`, `specification/plans/archive/`
 - **Implementation:** Inventory, from the exact reviewed revision, the manual `core.hooksPath` step, host formatter installs, skill links from `scripts/dev/profile-skills.py` and `$HOME/.agents/skills` registrations, linked-worktree commands and shims, Git paths and protected citations. In the retirement guide, map each item to its contributor-container replacement (checked-in config, per-clone hook setup by `scripts/dev/post-create`, ordinary clones), to the workspace-local install owned by [V1 workflow bundle publication](v1-workflow-bundle-publication.md), to a retained native path or to a pinned private lane. Link native install and Git recovery guidance as explicit legacy routes without editing those documents; their rewording belongs to the owning plans. Preserve the archived docs, protected link anchors and legacy commands at recorded revisions. Include a private ledger with a row per in-flight plan or request and sibling, its pinned checkout and required entry points, the approved successor or retention decision, and validation evidence. Mark a missing disposition as a cut hold. Rehearse from disposable ordinary clones with credential-free contributor setup and a separate pinned legacy clone. Use synthetic in-flight and archived evidence to demonstrate that stays verifiable. Save a rollback procedure for reverting configuration and pinned artifacts together, preserving contributor commits and desktop volume state. Run the rehearsal on the arm64 Mac (see the Legacy transition fixture): it makes no architecture claim and keeps private ledger data off the hosted runners. Add to the handoff the final hosted run at the plan-branch head in which all five `devcontainer-*` jobs passed. Hand the inspected replacement inventory and runnable rehearsal to [V1 workflow bundle publication](v1-workflow-bundle-publication.md) and [V1 sibling cuts](v1-sibling-cuts.md) without changing another plan's status.
 - **Acceptance criteria:**
-  - [ ] A clean reduced contributor fixture verifies without a manual hook step, host formatters, profile or home skill links, or a linked worktree. The private fixture's approved plan and archived citation still verify from their pinned source, and its workflow wrappers (`bun run plans:check`, `bun run git:status`) remain usable.
-  - [ ] An unresolved legacy disposition or broken protected citation holds cutover. The preview identifies the affected path or record. Inventory and rehearsal leave the original workspace, Git refs, worktree registrations and private evidence intact.
-  - [ ] Apply and revert the fixture cutover and its pins, then verify both paths again. Compare committed contributor work and evidence refs with their initial IDs. The guide names [V1 workflow bundle publication](v1-workflow-bundle-publication.md) and [V1 sibling cuts](v1-sibling-cuts.md) as the owners who apply the rollout and requires them to record their own fresh-clone and rollback evidence before retiring active instructions.
-  - [ ] The handoff records one hosted run at a single head that contains T8's documentation in which all five `devcontainer-*` jobs passed, with run and job URLs, head commit and reported architectures.
+  - [x] A clean reduced contributor fixture verifies without a manual hook step, host formatters, profile or home skill links, or a linked worktree. The private fixture's approved plan and archived citation still verify from their pinned source, and its workflow wrappers (`bun run plans:check`, `bun run git:status`) remain usable.
+  - [x] An unresolved legacy disposition or broken protected citation holds cutover. The preview identifies the affected path or record. Inventory and rehearsal leave the original workspace, Git refs, worktree registrations and private evidence intact.
+  - [x] Apply and revert the fixture cutover and its pins, then verify both paths again. Compare committed contributor work and evidence refs with their initial IDs. The guide names [V1 workflow bundle publication](v1-workflow-bundle-publication.md) and [V1 sibling cuts](v1-sibling-cuts.md) as the owners who apply the rollout and requires them to record their own fresh-clone and rollback evidence before retiring active instructions.
+  - [x] The handoff records one hosted run at a single head that contains T8's documentation in which all five `devcontainer-*` jobs passed, with run and job URLs, head commit and reported architectures.
 - **Verification:** `bun run verify` and `bun run plans:check`. Run the Legacy transition fixture below.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-26T22:03:00Z)
 
 ## Verification and definition of done
 
@@ -246,9 +246,9 @@ Run these additional fixtures before closing the respective tracks.
 | Unattended        | `devcontainer-unattended` (T7). Run `scripts/dev/unattended verify-egress`. Collect the namespace, listener, rule-dump, proxy and readiness observations in T7, including a failed guard, failed start and running proxy loss. Run the command fixture with a known exit code, mismatched commit, fresh patch destination and a disposable credential sentinel. Confirm cleanup targets only the fixture resources.                                                                                                                                                                                                                                                                                                                                                                         |
 | Legacy transition | The arm64 Mac (T8); no architecture claim. From the same reviewed revision rehearse the public contributor export in one ordinary clone, with the contributor container started through Docker Desktop, and the approved private/archived fixtures in another pinned checkout using host tools. Run `bun run verify`, the registered approval check on the synthetic ready plan and `bun run git:status` in its pinned lane. Break one protected link and omit one ledger disposition separately and observe both holds. Revert the fixture change and rerun verification, comparing the recorded commit IDs and bindings. If the implementing session cannot reach the Docker Desktop daemon, hand the maintainer the exact rehearsal commands and directory and record the pasted output. |
 
-- [ ] All task criteria and specification changes are complete. `bun run verify` and `bun run plans:check` pass. Existing partial-staging, scope, provenance and closure coverage still passes.
-- [ ] The handoff distinguishes tested contributor setup, optional profiles and synthetic adopters from V1 publication and sibling support. It contains the hosted run evidence, pending external cut checks and evidence from the legacy transition rehearsal. No native claim rests on a local or emulated build.
-- [ ] No unintended changes outside task scopes. Staged hook and landing gate enforce formatting.
+- [x] All task criteria and specification changes are complete. `bun run verify` and `bun run plans:check` pass. Existing partial-staging, scope, provenance and closure coverage still passes.
+- [x] The handoff distinguishes tested contributor setup, optional profiles and synthetic adopters from V1 publication and sibling support. It contains the hosted run evidence, pending external cut checks and evidence from the legacy transition rehearsal. No native claim rests on a local or emulated build.
+- [x] No unintended changes outside task scopes. Staged hook and landing gate enforce formatting.
 
 ## Risks and open questions
 

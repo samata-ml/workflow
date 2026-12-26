@@ -44,18 +44,42 @@ The lock also pins the Debian base image by digest, the snapshot `20261221T00000
 
 One later run at one head of the plan branch, which contains the [legacy retirement procedure](devcontainer-retirement.md). All five `devcontainer-*` jobs passed.
 
-- **Head commit:** `b0e2f951b00cc9e649eab1f48f68c520eaa70025`
-- **Run:** <https://github.com/samata-ml/workflow/actions/runs/51941237827>
+- **Head commit:** `19edaecb697d797cb76c4a3ab8eab70dc93bdf42`
+- **Run:** <https://github.com/samata-ml/workflow/actions/runs/52012260731>
 
 | Job                       | Job URL                                                                           | Runner, daemon and image architecture | Docker server | Result |
 | ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- | ------------- | ------ |
-| `devcontainer-amd64`      | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073623> | `x86_64`                              | 28.0.4        | PASS   |
-| `devcontainer-arm64`      | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073672> | `aarch64`                             | 28.0.4        | PASS   |
-| `devcontainer-adoption`   | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160594286744> | `x86_64`                              | 28.0.4        | PASS   |
-| `devcontainer-desktop`    | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073285> | `x86_64`                              | 28.0.4        | PASS   |
-| `devcontainer-unattended` | <https://github.com/samata-ml/workflow/actions/runs/51941237827/job/160592073669> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-amd64`      | <https://github.com/samata-ml/workflow/actions/runs/52012260731/job/160817143763> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-arm64`      | <https://github.com/samata-ml/workflow/actions/runs/52012260731/job/160817143586> | `aarch64`                             | 28.0.4        | PASS   |
+| `devcontainer-adoption`   | <https://github.com/samata-ml/workflow/actions/runs/52012260731/job/160819664680> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-desktop`    | <https://github.com/samata-ml/workflow/actions/runs/52012260731/job/160817143846> | `x86_64`                              | 28.0.4        | PASS   |
+| `devcontainer-unattended` | <https://github.com/samata-ml/workflow/actions/runs/52012260731/job/160817143829> | `x86_64`                              | 28.0.4        | PASS   |
 
-The adoption job's fixture index digest was `sha256:e6f367940420d718819676b8b9763c795c583180fd16bbf576beb787a9c281f8`, again a disposable fixture value and not a release digest. The required pull request checks also succeeded at that head. The desktop and unattended results cover those optional profiles on hosted `linux/amd64` only.
+The adoption job's fixture index digest was `sha256:a73bb594f6906e8a592d6c209c7a37e1597b916b849b4f96e537eb4dbc419fc1`, again a disposable fixture value and not a release digest. The required pull request checks also succeeded at that head. The desktop and unattended results cover those optional profiles on hosted `linux/amd64` only.
+
+## Legacy transition rehearsal
+
+The [rehearsal](devcontainer-retirement.md#rehearsal) ran on an arm64 Mac with Docker Desktop at the same head as the run above. It makes no architecture claim, used only disposable clones, synthetic plans and a synthetic ledger, and printed this block:
+
+```text
+workflow-legacy-rehearsal v1
+head=19edaecb697d797cb76c4a3ab8eab70dc93bdf42
+host=Darwin 27.3 arm64
+docker_server_version=29.10.2
+check.prepare_private=PASS
+check.hold_broken_link=PASS
+check.hold_missing_disposition=PASS
+check.private_verify=PASS
+check.contributor_up=PASS
+check.contributor_verify=PASS
+check.cutover_applied=PASS
+check.cutover_reverted=PASS
+check.contributor_verify_after_revert=PASS
+check.private_verify_after_revert=PASS
+check.contributor_commit_kept=PASS
+check.source_and_evidence_unchanged=PASS
+result=PASS
+```
 
 ## Reuse in V1 publication
 
