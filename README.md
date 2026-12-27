@@ -12,11 +12,13 @@ The [specification index](specification/README.md) links the plans that carry th
 
 ## Agent sessions
 
-Sessions for this repository take their skills from this clone, never from skill links in your own home directory. Follow the [isolated session profile](docs/isolated-session-profile.md) to start one with an empty home. A Dev Container for contributors follows in a later change.
+Sessions for this repository take their skills from this clone, never from skill links in your own home directory. Follow the [isolated session profile](docs/isolated-session-profile.md) to start one with an empty home.
 
 ## Verification
 
-Install Bun and Python 3.10 or later, then run `bun run verify`.
+The quickest start needs only Git and Docker: fork or clone, open the folder in the Dev Container (VS Code with the Dev Containers extension, or `npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .`, which needs Node), then run `bun run verify`. The [Dev Container guide](docs/dev-containers.md) covers trust, credentials and troubleshooting.
+
+Without a container, install Bun and Python 3.10 or later, run `npm ci`, then `bun run verify`.
 
 ## Repository settings
 

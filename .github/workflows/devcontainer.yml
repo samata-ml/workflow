@@ -1,0 +1,1652 @@
+name: devcontainer
+
+# Native container evidence for specification/plans/dev-container-migration.md. Read-only and
+# informational: these jobs are not listed in .github/pr-evidence.json or any ruleset. Each job
+# prints its blocks to the log and the step summary (hosted evidence protocol).
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: devcontainer-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  devcontainer-amd64:
+    name: devcontainer-amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: x86_64
+      PLATFORM: linux/amd64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          # The fixture clone needs the history.
+          fetch-depth: 0
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the base in resolve mode
+        id: resolve_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=resolve -t workflow-resolve devcontainer/base
+      - name: Print the resolution block
+        id: resolution_block
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-resolve \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/report.json"
+          python3 -I - "$RUNNER_TEMP/report.json" >"$RUNNER_TEMP/resolution.txt" <<'PY'
+          import hashlib, json, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              report = json.load(handle)
+          line = json.dumps(report, sort_keys=True, separators=(",", ":"))
+          digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+          print(f"workflow-toolchain-resolution v1 {report['platform']} sha256={digest}")
+          print(line)
+          PY
+          cat "$RUNNER_TEMP/resolution.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/resolution.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Build the base from the committed lock
+        id: locked_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-fixture-base devcontainer/base
+      - name: Compare the locked build's report with the lock
+        id: lock_match
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-fixture-base \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/locked-report.json"
+          python3 -I -B devcontainer/base/install_toolchain.py --compare \
+            --lock devcontainer/base/toolchain.lock.json \
+            --report "$RUNNER_TEMP/locked-report.json" | tee "$RUNNER_TEMP/compare.txt"
+          grep -Fx "MATCH $PLATFORM" "$RUNNER_TEMP/compare.txt"
+      - name: Check the locked tool versions as vscode
+        id: tool_versions
+        run: |
+          set -euo pipefail
+          python3 -I - devcontainer/base/toolchain.lock.json >"$RUNNER_TEMP/expected.txt" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              pins = json.load(handle)["platforms"][os.environ["PLATFORM"]]["artifacts"]
+          for tool in ("bun", "node", "dprint", "ruff"):
+              print(f"{tool}={pins[tool]['version']}")
+          PY
+          docker run --rm --pull never --user vscode workflow-fixture-base bash -euo pipefail -c '
+            id >&2
+            uname -m >&2
+            npm --version >&2
+            python3 --version >&2
+            git --version >&2
+            bun=$(bun --version)
+            node=$(node --version)
+            dprint=$(dprint --version)
+            ruff=$(ruff --version)
+            echo "bun=$bun"
+            echo "node=${node#v}"
+            echo "dprint=${dprint#dprint }"
+            echo "ruff=${ruff#ruff }"
+          ' >"$RUNNER_TEMP/actual.txt"
+          cat "$RUNNER_TEMP/actual.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/actual.txt"
+      - name: Refuse an altered artifact checksum
+        id: bad_checksum_refused
+        run: |
+          set -euo pipefail
+          context="$RUNNER_TEMP/bad-checksum-context"
+          cp -R devcontainer/base "$context"
+          python3 -I - "$context/toolchain.lock.json" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              lock = json.load(handle)
+          lock["platforms"][os.environ["PLATFORM"]]["artifacts"]["ruff"]["sha256"] = "0" * 64
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump(lock, handle)
+          PY
+          if docker build --no-cache --progress plain --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-bad-checksum "$context" \
+            >"$RUNNER_TEMP/bad-checksum.log" 2>&1; then
+            echo "the build with an altered checksum succeeded" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/bad-checksum.log"
+          grep -F "install_toolchain: checksum mismatch for ruff" "$RUNNER_TEMP/bad-checksum.log"
+      - name: Set up Node for the Dev Containers CLI
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22.12.0"
+      - name: Start the Dev Container in a fresh clone
+        id: clean_clone_up
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          fixture="$RUNNER_TEMP/workflow"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$fixture"
+          git -C "$fixture" checkout --quiet --detach "$(git rev-parse HEAD)"
+          cd "$fixture"
+          npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+      - name: Verify inside the Dev Container
+        id: verify_in_container
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            test "$(id -un)" = vscode
+            probe=$(mktemp -p . devcontainer-probe.XXXXXX)
+            echo probe >"$probe"
+            rm "$probe"
+          '
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bun run verify
+      - name: Run the setup again without changes
+        id: setup_idempotent
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          state() {
+            git status --porcelain --untracked-files=all
+            git ls-files --stage
+            git for-each-ref
+            git rev-parse HEAD
+            git config --local --list
+          }
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+          if git config --get blame.ignoreRevsFile; then exit 1; fi
+          [ -z "$(git status --porcelain --untracked-files=all)" ]
+          state >"$RUNNER_TEMP/state-before.txt"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          state >"$RUNNER_TEMP/state-after.txt"
+          diff "$RUNNER_TEMP/state-before.txt" "$RUNNER_TEMP/state-after.txt"
+      - name: Preserve a custom hook path and blame setting
+        id: hooks_path_preserved
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          git config --local core.hooksPath custom-hooks
+          git config --local blame.ignoreRevsFile custom-revs
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create \
+            >"$RUNNER_TEMP/custom.log" 2>&1
+          cat "$RUNNER_TEMP/custom.log"
+          grep -F "keeping your core.hooksPath 'custom-hooks'" "$RUNNER_TEMP/custom.log"
+          [ "$(git config --local --get core.hooksPath)" = custom-hooks ]
+          [ "$(git config --local --get blame.ignoreRevsFile)" = custom-revs ]
+          git config --local --unset blame.ignoreRevsFile
+          git config --local --unset core.hooksPath
+      - name: Leave Git settings alone when the dependency install fails
+        id: failed_install_safe
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          cp .git/config "$RUNNER_TEMP/config-before"
+          if npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . \
+            env npm_config_offline=true npm_config_cache=/tmp/empty-npm-cache \
+            scripts/dev/post-create >"$RUNNER_TEMP/failed.log" 2>&1; then
+            echo "setup succeeded without its dependencies" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/failed.log"
+          grep -F "post-create: npm ci failed" "$RUNNER_TEMP/failed.log"
+          cmp "$RUNNER_TEMP/config-before" .git/config
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+      - name: Run the partial-staging regression inside the container
+        id: partial_staging
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            cd global-skills/implement/scripts
+            python3 -B -m unittest -v test_pre_commit_hook
+          '
+      - name: Format a staged Markdown and Python change with the hook
+        id: hook_formats
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          printf '#  Probe\n\n\n* item\n' >hook-probe.md
+          printf 'probe = {  "a":1 }\n' >hook_probe.py
+          printf '# Probe\n\n- item\n' >"$RUNNER_TEMP/expected.md"
+          printf 'probe = {"a": 1}\n' >"$RUNNER_TEMP/expected.py"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            command -v dprint ruff
+            git add -- hook-probe.md hook_probe.py
+            git -c user.name=Fixture -c user.email=fixture@example.invalid \
+              -c commit.gpgsign=false commit -qm "hook probe"
+          '
+          git show HEAD:hook-probe.md | diff "$RUNNER_TEMP/expected.md" -
+          git show HEAD:hook_probe.py | diff "$RUNNER_TEMP/expected.py" -
+      - name: Inspect the running container
+        id: inspection
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          fixture="$RUNNER_TEMP/workflow"
+          cd "$fixture"
+          container=$(docker ps --quiet --filter "label=devcontainer.local_folder=$fixture")
+          docker inspect "$container" >"$RUNNER_TEMP/inspect.json"
+          python3 -I - "$RUNNER_TEMP/inspect.json" "$fixture" <<'PY'
+          import json, re, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              (container,) = json.load(handle)
+          host, config = container["HostConfig"], container["Config"]
+          mounts = [(m["Type"], m["Source"], m["Destination"]) for m in container["Mounts"]]
+          names = sorted(entry.split("=", 1)[0] for entry in config["Env"] or [])
+          print("user:", config["User"])
+          print("mounts:", mounts)
+          print("environment names:", names)
+          print("cap_drop:", host["CapDrop"], "cap_add:", host["CapAdd"])
+          print("security_opt:", host["SecurityOpt"], "privileged:", host["Privileged"])
+          assert config["User"] == "vscode"
+          assert mounts == [("bind", sys.argv[2], "/workspaces/workflow")]
+          assert host["CapDrop"] == ["ALL"] and not host["CapAdd"] and not host["Privileged"]
+          assert any(o.startswith("no-new-privileges") for o in host["SecurityOpt"] or [])
+          assert not [n for n in names if re.search("SSH|TOKEN|SECRET|PASSWORD|_KEY", n)]
+          PY
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            grep -E "^(CapEff|NoNewPrivs):" /proc/self/status
+            grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+            grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+            test ! -e /var/run/docker.sock
+            test -z "${SSH_AUTH_SOCK:-}"
+            test ! -e "$HOME/.ssh"
+            test ! -e "$HOME/.git-credentials"
+            test ! -e "$HOME/.netrc"
+            if git config --get-all credential.helper; then exit 1; fi
+          '
+      - name: Save the base image for the adoption job
+        id: base_saved
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/base-image"
+          docker save workflow-fixture-base | gzip >"$RUNNER_TEMP/base-image/base.tar.gz"
+      - name: Upload the base image
+        id: base_uploaded
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: base-image-amd64
+          path: ${{ runner.temp }}/base-image/base.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-amd64
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_RESOLVE_BUILD: ${{ steps.resolve_build.outcome }}
+          CHECK_RESOLUTION_BLOCK: ${{ steps.resolution_block.outcome }}
+          CHECK_LOCKED_BUILD: ${{ steps.locked_build.outcome }}
+          CHECK_LOCK_MATCH: ${{ steps.lock_match.outcome }}
+          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
+          CHECK_BAD_CHECKSUM_REFUSED: ${{ steps.bad_checksum_refused.outcome }}
+          CHECK_CLEAN_CLONE_UP: ${{ steps.clean_clone_up.outcome }}
+          CHECK_VERIFY_IN_CONTAINER: ${{ steps.verify_in_container.outcome }}
+          CHECK_SETUP_IDEMPOTENT: ${{ steps.setup_idempotent.outcome }}
+          CHECK_HOOKS_PATH_PRESERVED: ${{ steps.hooks_path_preserved.outcome }}
+          CHECK_FAILED_INSTALL_SAFE: ${{ steps.failed_install_safe.outcome }}
+          CHECK_PARTIAL_STAGING: ${{ steps.partial_staging.outcome }}
+          CHECK_HOOK_FORMATS: ${{ steps.hook_formats.outcome }}
+          CHECK_INSPECTION: ${{ steps.inspection.outcome }}
+          CHECK_BASE_UPLOADED: ${{ steps.base_uploaded.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-fixture-base uname -m) ||
+            image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.resolve_build=$(verdict "$CHECK_RESOLVE_BUILD")"
+            echo "check.resolution_block=$(verdict "$CHECK_RESOLUTION_BLOCK")"
+            echo "check.locked_build=$(verdict "$CHECK_LOCKED_BUILD")"
+            echo "check.lock_match=$(verdict "$CHECK_LOCK_MATCH")"
+            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
+            echo "check.bad_checksum_refused=$(verdict "$CHECK_BAD_CHECKSUM_REFUSED")"
+            echo "check.clean_clone_up=$(verdict "$CHECK_CLEAN_CLONE_UP")"
+            echo "check.verify_in_container=$(verdict "$CHECK_VERIFY_IN_CONTAINER")"
+            echo "check.setup_idempotent=$(verdict "$CHECK_SETUP_IDEMPOTENT")"
+            echo "check.hooks_path_preserved=$(verdict "$CHECK_HOOKS_PATH_PRESERVED")"
+            echo "check.failed_install_safe=$(verdict "$CHECK_FAILED_INSTALL_SAFE")"
+            echo "check.partial_staging=$(verdict "$CHECK_PARTIAL_STAGING")"
+            echo "check.hook_formats=$(verdict "$CHECK_HOOK_FORMATS")"
+            echo "check.inspection=$(verdict "$CHECK_INSPECTION")"
+            echo "check.base_uploaded=$(verdict "$CHECK_BASE_UPLOADED")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  devcontainer-arm64:
+    name: devcontainer-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: aarch64
+      PLATFORM: linux/arm64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          # The fixture clone needs the history.
+          fetch-depth: 0
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the base in resolve mode
+        id: resolve_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=resolve -t workflow-resolve devcontainer/base
+      - name: Print the resolution block
+        id: resolution_block
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-resolve \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/report.json"
+          python3 -I - "$RUNNER_TEMP/report.json" >"$RUNNER_TEMP/resolution.txt" <<'PY'
+          import hashlib, json, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              report = json.load(handle)
+          line = json.dumps(report, sort_keys=True, separators=(",", ":"))
+          digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+          print(f"workflow-toolchain-resolution v1 {report['platform']} sha256={digest}")
+          print(line)
+          PY
+          cat "$RUNNER_TEMP/resolution.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/resolution.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Build the base from the committed lock
+        id: locked_build
+        run: |
+          docker build --pull --no-cache --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-fixture-base devcontainer/base
+      - name: Compare the locked build's report with the lock
+        id: lock_match
+        run: |
+          set -euo pipefail
+          docker run --rm --pull never --user vscode workflow-fixture-base \
+            cat /usr/local/share/workflow-toolchain/report.json >"$RUNNER_TEMP/locked-report.json"
+          python3 -I -B devcontainer/base/install_toolchain.py --compare \
+            --lock devcontainer/base/toolchain.lock.json \
+            --report "$RUNNER_TEMP/locked-report.json" | tee "$RUNNER_TEMP/compare.txt"
+          grep -Fx "MATCH $PLATFORM" "$RUNNER_TEMP/compare.txt"
+      - name: Check the locked tool versions as vscode
+        id: tool_versions
+        run: |
+          set -euo pipefail
+          python3 -I - devcontainer/base/toolchain.lock.json >"$RUNNER_TEMP/expected.txt" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              pins = json.load(handle)["platforms"][os.environ["PLATFORM"]]["artifacts"]
+          for tool in ("bun", "node", "dprint", "ruff"):
+              print(f"{tool}={pins[tool]['version']}")
+          PY
+          docker run --rm --pull never --user vscode workflow-fixture-base bash -euo pipefail -c '
+            id >&2
+            uname -m >&2
+            npm --version >&2
+            python3 --version >&2
+            git --version >&2
+            bun=$(bun --version)
+            node=$(node --version)
+            dprint=$(dprint --version)
+            ruff=$(ruff --version)
+            echo "bun=$bun"
+            echo "node=${node#v}"
+            echo "dprint=${dprint#dprint }"
+            echo "ruff=${ruff#ruff }"
+          ' >"$RUNNER_TEMP/actual.txt"
+          cat "$RUNNER_TEMP/actual.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/actual.txt"
+      - name: Refuse an altered artifact checksum
+        id: bad_checksum_refused
+        run: |
+          set -euo pipefail
+          context="$RUNNER_TEMP/bad-checksum-context"
+          cp -R devcontainer/base "$context"
+          python3 -I - "$context/toolchain.lock.json" <<'PY'
+          import json, os, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              lock = json.load(handle)
+          lock["platforms"][os.environ["PLATFORM"]]["artifacts"]["ruff"]["sha256"] = "0" * 64
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump(lock, handle)
+          PY
+          if docker build --no-cache --progress plain --platform "$PLATFORM" \
+            --build-arg TOOLCHAIN_MODE=locked -t workflow-bad-checksum "$context" \
+            >"$RUNNER_TEMP/bad-checksum.log" 2>&1; then
+            echo "the build with an altered checksum succeeded" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/bad-checksum.log"
+          grep -F "install_toolchain: checksum mismatch for ruff" "$RUNNER_TEMP/bad-checksum.log"
+      - name: Set up Node for the Dev Containers CLI
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22.12.0"
+      - name: Start the Dev Container in a fresh clone
+        id: clean_clone_up
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          fixture="$RUNNER_TEMP/workflow"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$fixture"
+          git -C "$fixture" checkout --quiet --detach "$(git rev-parse HEAD)"
+          cd "$fixture"
+          npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+      - name: Verify inside the Dev Container
+        id: verify_in_container
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            test "$(id -un)" = vscode
+            probe=$(mktemp -p . devcontainer-probe.XXXXXX)
+            echo probe >"$probe"
+            rm "$probe"
+          '
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bun run verify
+      - name: Run the setup again without changes
+        id: setup_idempotent
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          state() {
+            git status --porcelain --untracked-files=all
+            git ls-files --stage
+            git for-each-ref
+            git rev-parse HEAD
+            git config --local --list
+          }
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+          if git config --get blame.ignoreRevsFile; then exit 1; fi
+          [ -z "$(git status --porcelain --untracked-files=all)" ]
+          state >"$RUNNER_TEMP/state-before.txt"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          state >"$RUNNER_TEMP/state-after.txt"
+          diff "$RUNNER_TEMP/state-before.txt" "$RUNNER_TEMP/state-after.txt"
+      - name: Preserve a custom hook path and blame setting
+        id: hooks_path_preserved
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          git config --local core.hooksPath custom-hooks
+          git config --local blame.ignoreRevsFile custom-revs
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create \
+            >"$RUNNER_TEMP/custom.log" 2>&1
+          cat "$RUNNER_TEMP/custom.log"
+          grep -F "keeping your core.hooksPath 'custom-hooks'" "$RUNNER_TEMP/custom.log"
+          [ "$(git config --local --get core.hooksPath)" = custom-hooks ]
+          [ "$(git config --local --get blame.ignoreRevsFile)" = custom-revs ]
+          git config --local --unset blame.ignoreRevsFile
+          git config --local --unset core.hooksPath
+      - name: Leave Git settings alone when the dependency install fails
+        id: failed_install_safe
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          cp .git/config "$RUNNER_TEMP/config-before"
+          if npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . \
+            env npm_config_offline=true npm_config_cache=/tmp/empty-npm-cache \
+            scripts/dev/post-create >"$RUNNER_TEMP/failed.log" 2>&1; then
+            echo "setup succeeded without its dependencies" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/failed.log"
+          grep -F "post-create: npm ci failed" "$RUNNER_TEMP/failed.log"
+          cmp "$RUNNER_TEMP/config-before" .git/config
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . scripts/dev/post-create
+          [ "$(git config --local --get core.hooksPath)" = .githooks ]
+      - name: Run the partial-staging regression inside the container
+        id: partial_staging
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            cd global-skills/implement/scripts
+            python3 -B -m unittest -v test_pre_commit_hook
+          '
+      - name: Format a staged Markdown and Python change with the hook
+        id: hook_formats
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          cd "$RUNNER_TEMP/workflow"
+          printf '#  Probe\n\n\n* item\n' >hook-probe.md
+          printf 'probe = {  "a":1 }\n' >hook_probe.py
+          printf '# Probe\n\n- item\n' >"$RUNNER_TEMP/expected.md"
+          printf 'probe = {"a": 1}\n' >"$RUNNER_TEMP/expected.py"
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            command -v dprint ruff
+            git add -- hook-probe.md hook_probe.py
+            git -c user.name=Fixture -c user.email=fixture@example.invalid \
+              -c commit.gpgsign=false commit -qm "hook probe"
+          '
+          git show HEAD:hook-probe.md | diff "$RUNNER_TEMP/expected.md" -
+          git show HEAD:hook_probe.py | diff "$RUNNER_TEMP/expected.py" -
+      - name: Inspect the running container
+        id: inspection
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          fixture="$RUNNER_TEMP/workflow"
+          cd "$fixture"
+          container=$(docker ps --quiet --filter "label=devcontainer.local_folder=$fixture")
+          docker inspect "$container" >"$RUNNER_TEMP/inspect.json"
+          python3 -I - "$RUNNER_TEMP/inspect.json" "$fixture" <<'PY'
+          import json, re, sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              (container,) = json.load(handle)
+          host, config = container["HostConfig"], container["Config"]
+          mounts = [(m["Type"], m["Source"], m["Destination"]) for m in container["Mounts"]]
+          names = sorted(entry.split("=", 1)[0] for entry in config["Env"] or [])
+          print("user:", config["User"])
+          print("mounts:", mounts)
+          print("environment names:", names)
+          print("cap_drop:", host["CapDrop"], "cap_add:", host["CapAdd"])
+          print("security_opt:", host["SecurityOpt"], "privileged:", host["Privileged"])
+          assert config["User"] == "vscode"
+          assert mounts == [("bind", sys.argv[2], "/workspaces/workflow")]
+          assert host["CapDrop"] == ["ALL"] and not host["CapAdd"] and not host["Privileged"]
+          assert any(o.startswith("no-new-privileges") for o in host["SecurityOpt"] or [])
+          assert not [n for n in names if re.search("SSH|TOKEN|SECRET|PASSWORD|_KEY", n)]
+          PY
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            grep -E "^(CapEff|NoNewPrivs):" /proc/self/status
+            grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+            grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+            test ! -e /var/run/docker.sock
+            test -z "${SSH_AUTH_SOCK:-}"
+            test ! -e "$HOME/.ssh"
+            test ! -e "$HOME/.git-credentials"
+            test ! -e "$HOME/.netrc"
+            if git config --get-all credential.helper; then exit 1; fi
+          '
+      - name: Save the base image for the adoption job
+        id: base_saved
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/base-image"
+          docker save workflow-fixture-base | gzip >"$RUNNER_TEMP/base-image/base.tar.gz"
+      - name: Upload the base image
+        id: base_uploaded
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: base-image-arm64
+          path: ${{ runner.temp }}/base-image/base.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-arm64
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_RESOLVE_BUILD: ${{ steps.resolve_build.outcome }}
+          CHECK_RESOLUTION_BLOCK: ${{ steps.resolution_block.outcome }}
+          CHECK_LOCKED_BUILD: ${{ steps.locked_build.outcome }}
+          CHECK_LOCK_MATCH: ${{ steps.lock_match.outcome }}
+          CHECK_TOOL_VERSIONS: ${{ steps.tool_versions.outcome }}
+          CHECK_BAD_CHECKSUM_REFUSED: ${{ steps.bad_checksum_refused.outcome }}
+          CHECK_CLEAN_CLONE_UP: ${{ steps.clean_clone_up.outcome }}
+          CHECK_VERIFY_IN_CONTAINER: ${{ steps.verify_in_container.outcome }}
+          CHECK_SETUP_IDEMPOTENT: ${{ steps.setup_idempotent.outcome }}
+          CHECK_HOOKS_PATH_PRESERVED: ${{ steps.hooks_path_preserved.outcome }}
+          CHECK_FAILED_INSTALL_SAFE: ${{ steps.failed_install_safe.outcome }}
+          CHECK_PARTIAL_STAGING: ${{ steps.partial_staging.outcome }}
+          CHECK_HOOK_FORMATS: ${{ steps.hook_formats.outcome }}
+          CHECK_INSPECTION: ${{ steps.inspection.outcome }}
+          CHECK_BASE_UPLOADED: ${{ steps.base_uploaded.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-fixture-base uname -m) ||
+            image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.resolve_build=$(verdict "$CHECK_RESOLVE_BUILD")"
+            echo "check.resolution_block=$(verdict "$CHECK_RESOLUTION_BLOCK")"
+            echo "check.locked_build=$(verdict "$CHECK_LOCKED_BUILD")"
+            echo "check.lock_match=$(verdict "$CHECK_LOCK_MATCH")"
+            echo "check.tool_versions=$(verdict "$CHECK_TOOL_VERSIONS")"
+            echo "check.bad_checksum_refused=$(verdict "$CHECK_BAD_CHECKSUM_REFUSED")"
+            echo "check.clean_clone_up=$(verdict "$CHECK_CLEAN_CLONE_UP")"
+            echo "check.verify_in_container=$(verdict "$CHECK_VERIFY_IN_CONTAINER")"
+            echo "check.setup_idempotent=$(verdict "$CHECK_SETUP_IDEMPOTENT")"
+            echo "check.hooks_path_preserved=$(verdict "$CHECK_HOOKS_PATH_PRESERVED")"
+            echo "check.failed_install_safe=$(verdict "$CHECK_FAILED_INSTALL_SAFE")"
+            echo "check.partial_staging=$(verdict "$CHECK_PARTIAL_STAGING")"
+            echo "check.hook_formats=$(verdict "$CHECK_HOOK_FORMATS")"
+            echo "check.inspection=$(verdict "$CHECK_INSPECTION")"
+            echo "check.base_uploaded=$(verdict "$CHECK_BASE_UPLOADED")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  devcontainer-adoption:
+    name: devcontainer-adoption
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    needs: [devcontainer-amd64, devcontainer-arm64]
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: x86_64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Set up Node for the Dev Containers CLI
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22.12.0"
+      - name: Download the amd64 base image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: base-image-amd64
+          path: ${{ runner.temp }}/base-image-amd64
+      - name: Download the arm64 base image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: base-image-arm64
+          path: ${{ runner.temp }}/base-image-arm64
+      - name: Serve a two-platform index from a disposable registry
+        id: index_platforms
+        run: |
+          set -euo pipefail
+          # registry 3.0.0, reachable from this runner only.
+          docker run -d --name fixture-registry -p 127.0.0.1:5000:5000 \
+            docker.io/library/registry@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors \
+            --max-time 10 http://127.0.0.1:5000/v2/ >/dev/null
+          python3 -I -B templates/devcontainer/fixtures/adoption.py publish --work "$RUNNER_TEMP/adoption" \
+            --amd64 "$RUNNER_TEMP/base-image-amd64/base.tar.gz" \
+            --arm64 "$RUNNER_TEMP/base-image-arm64/base.tar.gz"
+      - name: Start the rendered spoke by the exact index digest
+        id: spoke_by_digest
+        run: python3 -I -B templates/devcontainer/fixtures/adoption.py spoke --work "$RUNNER_TEMP/adoption"
+      - name: Build a thin child of the pinned base
+        id: thin_child
+        run: python3 -I -B templates/devcontainer/fixtures/adoption.py child --work "$RUNNER_TEMP/adoption"
+      - name: Refuse to pull a missing digest
+        id: missing_digest_fails
+        run: python3 -I -B templates/devcontainer/fixtures/adoption.py missing-digest --work "$RUNNER_TEMP/adoption"
+      - name: Refuse floating and unresolved references
+        id: floating_ref_refused
+        run: python3 -I -B templates/devcontainer/fixtures/adoption.py floating --work "$RUNNER_TEMP/adoption"
+      - name: Move the pin, revert it and keep the contributor's commits
+        id: pin_revert
+        run: python3 -I -B templates/devcontainer/fixtures/adoption.py revert --work "$RUNNER_TEMP/adoption"
+      - name: Verify the governance starter with the registry stopped
+        id: governance_registry_stopped
+        run: |
+          set -euo pipefail
+          docker stop fixture-registry
+          python3 -I -B templates/devcontainer/fixtures/adoption.py governance --work "$RUNNER_TEMP/adoption"
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-adoption
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_INDEX_PLATFORMS: ${{ steps.index_platforms.outcome }}
+          CHECK_SPOKE_BY_DIGEST: ${{ steps.spoke_by_digest.outcome }}
+          CHECK_THIN_CHILD: ${{ steps.thin_child.outcome }}
+          CHECK_MISSING_DIGEST_FAILS: ${{ steps.missing_digest_fails.outcome }}
+          CHECK_FLOATING_REF_REFUSED: ${{ steps.floating_ref_refused.outcome }}
+          CHECK_PIN_REVERT: ${{ steps.pin_revert.outcome }}
+          CHECK_GOVERNANCE_REGISTRY_STOPPED: ${{ steps.governance_registry_stopped.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          work="$RUNNER_TEMP/adoption"
+          image_arch=$(cat "$work/image_arch" 2>/dev/null) || image_arch=none
+          index_digest=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["base"].split("@")[1])' \
+            "$work/state.json" 2>/dev/null) || index_digest=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "index_digest=$index_digest"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.index_platforms=$(verdict "$CHECK_INDEX_PLATFORMS")"
+            echo "check.spoke_by_digest=$(verdict "$CHECK_SPOKE_BY_DIGEST")"
+            echo "check.thin_child=$(verdict "$CHECK_THIN_CHILD")"
+            echo "check.missing_digest_fails=$(verdict "$CHECK_MISSING_DIGEST_FAILS")"
+            echo "check.floating_ref_refused=$(verdict "$CHECK_FLOATING_REF_REFUSED")"
+            echo "check.pin_revert=$(verdict "$CHECK_PIN_REVERT")"
+            echo "check.governance_registry_stopped=$(verdict "$CHECK_GOVERNANCE_REGISTRY_STOPPED")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  devcontainer-desktop:
+    name: devcontainer-desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: x86_64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          # The fixture clones need the history.
+          fetch-depth: 0
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the locked base
+        id: base_build
+        run: |
+          docker build --pull --platform linux/amd64 --build-arg TOOLCHAIN_MODE=locked \
+            -t workflow-desktop-base devcontainer/base
+      - name: Set up Node for the Dev Containers CLI
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22.12.0"
+      - name: Show that contributor mode opens no SSH listener or account volume
+        id: contributor_default
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          mkdir -p "$DOCKER_CONFIG"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$RUNNER_TEMP/contributor"
+          cd "$RUNNER_TEMP/contributor"
+          npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+          container=$(docker ps --quiet --filter "label=devcontainer.local_folder=$PWD")
+          [ -n "$container" ]
+          [ "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$container")" = '{}' ]
+          [ "$(docker inspect --format '{{range .Mounts}}{{.Type}} {{end}}' "$container")" = 'bind ' ]
+          npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash -euo pipefail -c '
+            test ! -e /usr/sbin/sshd
+            if (exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null; then exit 1; fi
+          '
+          [ -z "$(docker volume ls --quiet --filter name=workflow-desktop-)" ]
+          docker rm --force "$container"
+      - name: Start desktop mode with a key generated in this job
+        id: desktop_up
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "$HOME/.ssh" "$RUNNER_TEMP/keys"
+          ssh-keygen -q -t ed25519 -N '' -C fixture -f "$RUNNER_TEMP/keys/id"
+          ssh-keygen -q -t ed25519 -N '' -C other -f "$RUNNER_TEMP/keys/other"
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$RUNNER_TEMP/workflow"
+          git -C "$RUNNER_TEMP/workflow" checkout --quiet --detach "$(git rev-parse HEAD)"
+          git -C "$RUNNER_TEMP/workflow" worktree list >"$RUNNER_TEMP/worktrees.txt"
+          scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow" \
+            --public-key "$RUNNER_TEMP/keys/id.pub" | tee "$RUNNER_TEMP/up.txt"
+          # Use exactly the alias and known_hosts line that the launcher printed.
+          sed -n '/^Host dc-workflow$/,/UserKnownHostsFile/p' "$RUNNER_TEMP/up.txt" >"$HOME/.ssh/config"
+          chmod 0600 "$HOME/.ssh/config"
+          grep '^dc-workflow ssh-ed25519 ' "$RUNNER_TEMP/up.txt" >"$HOME/.ssh/known_hosts_dc-workflow"
+      - name: Inspect the port binding
+        id: loopback_only
+        run: |
+          set -euo pipefail
+          container=workflow-desktop-$(printf %s "$(realpath "$RUNNER_TEMP/workflow")" | sha256sum | cut -c1-12)
+          ports=$(docker inspect --format '{{json .NetworkSettings.Ports}}' "$container")
+          echo "$ports"
+          [ "$ports" = '{"2222/tcp":[{"HostIp":"127.0.0.1","HostPort":"42201"}]}' ]
+          ss -H -ltn 'sport = :42201' | tee "$RUNNER_TEMP/listeners.txt"
+          [ "$(awk '{print $4}' "$RUNNER_TEMP/listeners.txt")" = 127.0.0.1:42201 ]
+      - name: Inspect the daemon settings and capabilities
+        id: daemon_settings
+        run: |
+          set -euo pipefail
+          container=workflow-desktop-$(printf %s "$(realpath "$RUNNER_TEMP/workflow")" | sha256sum | cut -c1-12)
+          docker inspect --format 'cap_add={{.HostConfig.CapAdd}} cap_drop={{.HostConfig.CapDrop}} security={{.HostConfig.SecurityOpt}}' "$container"
+          docker exec "$container" /usr/sbin/sshd -T -f /etc/ssh/workflow_sshd_config \
+            -C user=vscode,host=client,addr=192.0.2.1 >"$RUNNER_TEMP/sshd.txt"
+          for line in 'permitrootlogin no' 'passwordauthentication no' 'kbdinteractiveauthentication no' \
+            'authenticationmethods publickey' 'allowusers vscode' 'disableforwarding yes' \
+            'allowagentforwarding no' 'allowtcpforwarding no' 'x11forwarding no'; do
+            grep -Fx "$line" "$RUNNER_TEMP/sshd.txt"
+          done
+      - name: Compare the reported fingerprint with the server's
+        id: fingerprint_match
+        run: |
+          set -euo pipefail
+          reported=$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/up.txt")
+          served=$(ssh-keyscan -t ed25519 -p 42201 127.0.0.1 2>/dev/null | ssh-keygen -l -f - | awk '{print $2}')
+          echo "reported=$reported served=$served"
+          [ -n "$reported" ]
+          [ "$reported" = "$served" ]
+      - name: Verify over SSH
+        id: verify_over_ssh
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes dc-workflow 'cd /workspaces/workflow && scripts/dev/post-create'
+          ssh -o BatchMode=yes dc-workflow 'cd /workspaces/workflow && bun run verify'
+      - name: Check the user and PATH from a bare command and a login shell
+        id: path_and_user
+        run: |
+          set -euo pipefail
+          probe='id -un; echo "$PATH"; command -v bun node python3 dprint ruff; bun --version; node --version'
+          ssh -o BatchMode=yes dc-workflow "$probe" | tee "$RUNNER_TEMP/bare.txt"
+          ssh -o BatchMode=yes dc-workflow "bash -lc '$probe'" | tee "$RUNNER_TEMP/login.txt"
+          for output in bare login; do
+            [ "$(head -n 1 "$RUNNER_TEMP/$output.txt")" = vscode ]
+            [ "$(grep -cE '^/usr/[a-z/]*bin/[a-z0-9]+$' "$RUNNER_TEMP/$output.txt")" = 5 ]
+          done
+      - name: Check that the session is unprivileged
+        id: session_unprivileged
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes dc-workflow 'id; grep -E "^(CapEff|NoNewPrivs):" /proc/self/status' \
+            | tee "$RUNNER_TEMP/session.txt"
+          grep -E '^CapEff:[[:space:]]+0000000000000000$' "$RUNNER_TEMP/session.txt"
+          grep -E '^NoNewPrivs:[[:space:]]+1$' "$RUNNER_TEMP/session.txt"
+          [ "$(ssh -o BatchMode=yes dc-workflow id -u)" = "$(id -u)" ]
+          ssh -o BatchMode=yes dc-workflow \
+            'test ! -e /var/run/docker.sock && test -z "${SSH_AUTH_SOCK:-}" && ! command -v sudo'
+      - name: Transfer a file both ways with SFTP
+        id: sftp
+        run: |
+          set -euo pipefail
+          echo fixture-sftp >"$RUNNER_TEMP/sent.txt"
+          printf 'put %s /tmp/sftp.txt\nget /tmp/sftp.txt %s\nrm /tmp/sftp.txt\n' \
+            "$RUNNER_TEMP/sent.txt" "$RUNNER_TEMP/received.txt" >"$RUNNER_TEMP/sftp.batch"
+          sftp -b "$RUNNER_TEMP/sftp.batch" dc-workflow
+          cmp "$RUNNER_TEMP/sent.txt" "$RUNNER_TEMP/received.txt"
+      - name: Probe the port from a separate Docker network
+        id: separate_network_blocked
+        run: |
+          set -euo pipefail
+          address=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+          echo "runner address $address"
+          [ -n "$address" ]
+          docker network create workflow-probe
+          # A listener on every address proves the probe can reach the runner at all.
+          mkdir "$RUNNER_TEMP/probe-root"
+          python3 -I -m http.server 8765 --bind 0.0.0.0 --directory "$RUNNER_TEMP/probe-root" >/dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          sleep 2
+          probe() {
+            docker run --rm --pull never --network workflow-probe workflow-desktop-base \
+              timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2"
+          }
+          probe "$address" 8765
+          if probe "$address" 42201; then
+            echo "a separate network reached the loopback port" >&2
+            exit 1
+          fi
+      - name: Exercise the refusals
+        id: refusals
+        run: |
+          set -euo pipefail
+          git clone --quiet --no-hardlinks "$GITHUB_WORKSPACE" "$RUNNER_TEMP/workflow-two"
+          refused() {
+            local message=$1
+            shift
+            local status=0
+            "$@" >"$RUNNER_TEMP/refused.txt" 2>&1 || status=$?
+            cat "$RUNNER_TEMP/refused.txt"
+            [ "$status" -ne 0 ]
+            grep -F -- "$message" "$RUNNER_TEMP/refused.txt"
+          }
+          refused 'already in use' scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow-two" \
+            --public-key "$RUNNER_TEMP/keys/id.pub"
+          refused 'only a local Docker daemon' env DOCKER_HOST=tcp://192.0.2.1:2375 \
+            scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow-two" \
+            --public-key "$RUNNER_TEMP/keys/id.pub" --port 42202
+          [ -z "$(docker ps --all --quiet --filter name=workflow-desktop- | sed 1d)" ]
+          options=(-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$HOME/.ssh/known_hosts_dc-workflow" -o HostKeyAlias=dc-workflow
+            -p 42201)
+          key=(-i "$RUNNER_TEMP/keys/id")
+          # Positive control for the options used by the refusals.
+          ssh "${options[@]}" "${key[@]}" vscode@127.0.0.1 true
+          refused 'Permission denied (publickey)' ssh "${options[@]}" -i "$RUNNER_TEMP/keys/other" vscode@127.0.0.1 true
+          refused 'Permission denied (publickey)' ssh "${options[@]}" "${key[@]}" root@127.0.0.1 true
+          refused 'Permission denied (publickey)' ssh "${options[@]}" -o PubkeyAuthentication=no \
+            -o PreferredAuthentications=password,keyboard-interactive vscode@127.0.0.1 true
+          refused 'forwarding failed' ssh "${options[@]}" "${key[@]}" -o ExitOnForwardFailure=yes \
+            -R 9999:127.0.0.1:8765 vscode@127.0.0.1 true
+          refused 'administratively prohibited' ssh "${options[@]}" "${key[@]}" -W 127.0.0.1:2222 vscode@127.0.0.1
+          eval "$(ssh-agent -s)"
+          trap 'kill "$SSH_AGENT_PID"' EXIT
+          ssh-add "$RUNNER_TEMP/keys/id"
+          ssh "${options[@]}" "${key[@]}" -A vscode@127.0.0.1 'test -z "${SSH_AUTH_SOCK:-}"'
+      - name: Give a second clone its own host key
+        id: distinct_host_keys
+        run: |
+          set -euo pipefail
+          scripts/dev/desktop up --workspace "$RUNNER_TEMP/workflow-two" \
+            --public-key "$RUNNER_TEMP/keys/id.pub" --port 42202 | tee "$RUNNER_TEMP/two.txt"
+          first=$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/up.txt")
+          second=$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/two.txt")
+          echo "first=$first second=$second"
+          [ -n "$second" ]
+          [ "$first" != "$second" ]
+          scripts/dev/desktop down --workspace "$RUNNER_TEMP/workflow-two"
+      - name: Restart and recreate the container
+        id: restart_and_recreate
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          container=workflow-desktop-$(printf %s "$(realpath "$clone")" | sha256sum | cut -c1-12)
+          wait_for_ssh() {
+            for _ in $(seq 30); do
+              ssh -o BatchMode=yes dc-workflow true && return 0
+              sleep 1
+            done
+            return 1
+          }
+          snapshot() {
+            ssh -o BatchMode=yes dc-workflow 'id -u; grep -E "^(CapEff|CapBnd|NoNewPrivs):" /proc/self/status'
+            docker inspect --format '{{json .HostConfig.CapAdd}} {{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$container"
+            docker inspect --format '{{range .Mounts}}{{println .Type .Destination}}{{end}}' "$container" | sort
+            git -C "$clone" worktree list
+            ssh-keyscan -t ed25519 -p 42201 127.0.0.1 2>/dev/null | ssh-keygen -l -f -
+          }
+          snapshot | tee "$RUNNER_TEMP/before.txt"
+          docker restart "$container"
+          wait_for_ssh
+          snapshot >"$RUNNER_TEMP/restarted.txt"
+          diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/restarted.txt"
+          scripts/dev/desktop down --workspace "$clone"
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub"
+          wait_for_ssh
+          snapshot >"$RUNNER_TEMP/recreated.txt"
+          diff "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/recreated.txt"
+      - name: Keep a sentinel in a private account-state volume
+        id: account_state
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          start() {
+            scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" \
+              --persist-account-state >"$RUNNER_TEMP/state-up.txt"
+            for _ in $(seq 30); do
+              ssh -o BatchMode=yes dc-workflow true && return 0
+              sleep 1
+            done
+            return 1
+          }
+          scripts/dev/desktop down --workspace "$clone"
+          start
+          ssh -o BatchMode=yes dc-workflow 'echo non-secret-sentinel >"$HOME/sentinel"'
+          scripts/dev/desktop down --workspace "$clone"
+          start
+          [ "$(ssh -o BatchMode=yes dc-workflow 'cat "$HOME/sentinel"')" = non-secret-sentinel ]
+          [ "$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/state-up.txt")" = \
+            "$(sed -n 's/^Host key fingerprint: //p' "$RUNNER_TEMP/up.txt")" ]
+      - name: Refuse an account volume owned by another user
+        id: wrong_uid_refused
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          volume=workflow-desktop-$(printf %s "$(realpath "$clone")" | sha256sum | cut -c1-12)-home
+          own() {
+            docker run --rm --pull never -v "$volume:/mnt/account" workflow-desktop-base \
+              chown -R "$1" /mnt/account
+          }
+          scripts/dev/desktop down --workspace "$clone"
+          own 4242:4242
+          status=0
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" \
+            --persist-account-state >"$RUNNER_TEMP/wrong.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/wrong.txt"
+          [ "$status" = 1 ]
+          user=vscode
+          grep -F "wrong owner: /home/$user" "$RUNNER_TEMP/wrong.txt"
+          grep -F 'To repair only that volume' "$RUNNER_TEMP/wrong.txt"
+          [ -z "$(docker ps --all --quiet --filter name=workflow-desktop-)" ]
+          docker volume inspect "$volume" >/dev/null
+          own "$(id -u):$(id -g)"
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" \
+            --persist-account-state >/dev/null
+          scripts/dev/desktop down --workspace "$clone"
+      - name: Refuse a changed host identity
+        id: changed_identity_refused
+        run: |
+          set -euo pipefail
+          clone="$RUNNER_TEMP/workflow"
+          volume=workflow-desktop-$(printf %s "$(realpath "$clone")" | sha256sum | cut -c1-12)-hostkey
+          docker volume rm "$volume"
+          scripts/dev/desktop up --workspace "$clone" --public-key "$RUNNER_TEMP/keys/id.pub" >/dev/null
+          status=0
+          ssh -o BatchMode=yes dc-workflow true >"$RUNNER_TEMP/changed.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/changed.txt"
+          [ "$status" -ne 0 ]
+          grep -F 'Host key verification failed' "$RUNNER_TEMP/changed.txt"
+          scripts/dev/desktop down --workspace "$clone"
+      - name: Check that the clone gained no worktree or tracked change
+        id: clone_unchanged
+        run: |
+          set -euo pipefail
+          git -C "$RUNNER_TEMP/workflow" worktree list | diff "$RUNNER_TEMP/worktrees.txt" -
+          [ -z "$(git -C "$RUNNER_TEMP/workflow" status --porcelain)" ]
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-desktop
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_BASE_BUILD: ${{ steps.base_build.outcome }}
+          CHECK_CONTRIBUTOR_DEFAULT: ${{ steps.contributor_default.outcome }}
+          CHECK_DESKTOP_UP: ${{ steps.desktop_up.outcome }}
+          CHECK_LOOPBACK_ONLY: ${{ steps.loopback_only.outcome }}
+          CHECK_DAEMON_SETTINGS: ${{ steps.daemon_settings.outcome }}
+          CHECK_FINGERPRINT_MATCH: ${{ steps.fingerprint_match.outcome }}
+          CHECK_VERIFY_OVER_SSH: ${{ steps.verify_over_ssh.outcome }}
+          CHECK_PATH_AND_USER: ${{ steps.path_and_user.outcome }}
+          CHECK_SESSION_UNPRIVILEGED: ${{ steps.session_unprivileged.outcome }}
+          CHECK_SFTP: ${{ steps.sftp.outcome }}
+          CHECK_SEPARATE_NETWORK_BLOCKED: ${{ steps.separate_network_blocked.outcome }}
+          CHECK_REFUSALS: ${{ steps.refusals.outcome }}
+          CHECK_DISTINCT_HOST_KEYS: ${{ steps.distinct_host_keys.outcome }}
+          CHECK_RESTART_AND_RECREATE: ${{ steps.restart_and_recreate.outcome }}
+          CHECK_ACCOUNT_STATE: ${{ steps.account_state.outcome }}
+          CHECK_WRONG_UID_REFUSED: ${{ steps.wrong_uid_refused.outcome }}
+          CHECK_CHANGED_IDENTITY_REFUSED: ${{ steps.changed_identity_refused.outcome }}
+          CHECK_CLONE_UNCHANGED: ${{ steps.clone_unchanged.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-desktop-base uname -m) || image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "runner_image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "openssh_client=$(ssh -V 2>&1)"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.base_build=$(verdict "$CHECK_BASE_BUILD")"
+            echo "check.contributor_default=$(verdict "$CHECK_CONTRIBUTOR_DEFAULT")"
+            echo "check.desktop_up=$(verdict "$CHECK_DESKTOP_UP")"
+            echo "check.loopback_only=$(verdict "$CHECK_LOOPBACK_ONLY")"
+            echo "check.daemon_settings=$(verdict "$CHECK_DAEMON_SETTINGS")"
+            echo "check.fingerprint_match=$(verdict "$CHECK_FINGERPRINT_MATCH")"
+            echo "check.verify_over_ssh=$(verdict "$CHECK_VERIFY_OVER_SSH")"
+            echo "check.path_and_user=$(verdict "$CHECK_PATH_AND_USER")"
+            echo "check.session_unprivileged=$(verdict "$CHECK_SESSION_UNPRIVILEGED")"
+            echo "check.sftp=$(verdict "$CHECK_SFTP")"
+            echo "check.separate_network_blocked=$(verdict "$CHECK_SEPARATE_NETWORK_BLOCKED")"
+            echo "check.refusals=$(verdict "$CHECK_REFUSALS")"
+            echo "check.distinct_host_keys=$(verdict "$CHECK_DISTINCT_HOST_KEYS")"
+            echo "check.restart_and_recreate=$(verdict "$CHECK_RESTART_AND_RECREATE")"
+            echo "check.account_state=$(verdict "$CHECK_ACCOUNT_STATE")"
+            echo "check.wrong_uid_refused=$(verdict "$CHECK_WRONG_UID_REFUSED")"
+            echo "check.changed_identity_refused=$(verdict "$CHECK_CHANGED_IDENTITY_REFUSED")"
+            echo "check.clone_unchanged=$(verdict "$CHECK_CLONE_UNCHANGED")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  devcontainer-unattended:
+    name: devcontainer-unattended
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      EXPECTED_ARCH: x86_64
+    steps:
+      - name: Check out the pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Refuse an unexpected architecture
+        id: arch_guard
+        run: |
+          set -euo pipefail
+          runner=$(uname -m)
+          daemon=$(docker info --format '{{.Architecture}}')
+          echo "expected=$EXPECTED_ARCH runner=$runner daemon=$daemon"
+          [ "$runner" = "$EXPECTED_ARCH" ]
+          [ "$daemon" = "$EXPECTED_ARCH" ]
+      - name: Build the locked base and the runner image
+        id: base_build
+        run: |
+          set -euo pipefail
+          docker build --pull --platform linux/amd64 --build-arg TOOLCHAIN_MODE=locked \
+            -t workflow-unattended-base devcontainer/base
+          docker build --platform linux/amd64 --build-arg BASE=workflow-unattended-base \
+            -t workflow-unattended:local devcontainer/unattended
+          docker compose version
+          # Resources with a similar name that no run owns: cleanup must leave them alone.
+          docker volume create workflow-unattended-decoy
+          docker network create workflow-unattended-decoy
+      - name: Run the egress checks
+        id: verify_egress
+        run: |
+          set -euo pipefail
+          scripts/dev/unattended verify-egress | tee "$RUNNER_TEMP/egress.txt"
+          grep -Fx 'RESULT PASS' "$RUNNER_TEMP/egress.txt"
+      - name: Build a synthetic bundle
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          source="$RUNNER_TEMP/source"
+          git init --quiet --initial-branch=main "$source"
+          cd "$source"
+          printf 'synthetic\n' >README.md
+          cat >package.json <<'JSON'
+          {"name": "synthetic", "version": "1.0.0", "private": true}
+          JSON
+          cat >package-lock.json <<'JSON'
+          {
+            "name": "synthetic",
+            "version": "1.0.0",
+            "lockfileVersion": 3,
+            "requires": true,
+            "packages": {"": {"name": "synthetic", "version": "1.0.0"}}
+          }
+          JSON
+          cat >check.py <<'PY'
+          import os, socket, sys
+          from pathlib import Path
+
+          status = dict(l.split(":", 1) for l in Path("/proc/self/status").read_text().splitlines())
+          assert os.getuid() != 0
+          assert int(status["CapEff"], 16) == 0 and int(status["CapBnd"], 16) == 0
+          assert status["NoNewPrivs"].strip() == "1"
+          assert not Path("/var/run/docker.sock").exists()
+          with socket.create_server(("127.0.0.1", 0)) as server:
+              socket.create_connection(server.getsockname(), timeout=5).close()
+          print("command-ran")
+          sys.exit(3)
+          PY
+          cat >edit.py <<'PY'
+          from pathlib import Path
+
+          Path("README.md").write_text("changed by the workload\n")
+          Path("untracked.txt").write_text("not exported\n")
+          PY
+          cat >secret.py <<'PY'
+          import hashlib, os, stat, sys
+          from pathlib import Path
+
+          path = Path(os.environ["WORKFLOW_SECRET_FILE"])
+          value = path.read_text()
+          info = path.stat()
+          assert stat.S_IMODE(info.st_mode) == 0o600 and info.st_uid == os.getuid()
+          assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+          mounts = [l.split() for l in Path("/proc/mounts").read_text().splitlines()]
+          assert [m[2] for m in mounts if m[1] == str(path.parent)] == ["tmpfs"]
+          assert hashlib.sha256(value.encode()).hexdigest() == sys.argv[1]
+          assert not any(value in v for v in os.environ.values())
+          assert not sys.stdin.read()
+          # Deliberately printed: the launcher must keep none of it.
+          print(value, flush=True)
+          print(value, file=sys.stderr, flush=True)
+          sys.exit(7)
+          PY
+          cat >host.py <<'PY'
+          import ipaddress, os, socket, sys
+          from urllib.parse import urlsplit
+
+          address, port = sys.argv[1], int(sys.argv[2])
+          proxy = urlsplit(os.environ["HTTPS_PROXY"]).hostname
+          gateway = str(ipaddress.ip_network(f"{proxy}/24", strict=False)[1])
+          failed = 0
+          for target in (address, gateway):
+              try:
+                  socket.create_connection((target, port), timeout=5).close()
+                  failed += 1
+                  print(f"reached {target}:{port}")
+              except ConnectionRefusedError:
+                  failed += 1
+                  print(f"refused, so the packet arrived: {target}:{port}")
+              except OSError as exc:
+                  print(f"blocked {target}:{port} {type(exc).__name__}")
+          sys.exit(failed)
+          PY
+          cat >loss.py <<'PY'
+          import os, socket, sys, time
+          from urllib.parse import urlsplit
+
+          url = urlsplit(os.environ["HTTPS_PROXY"])
+
+
+          def reachable(address, port):
+              try:
+                  socket.create_connection((address, port), timeout=3).close()
+                  return True
+              except OSError:
+                  return False
+
+
+          assert reachable(url.hostname, url.port), "proxy not reachable at the start"
+          print("proxy-ready", flush=True)
+          for _ in range(120):
+              if not reachable(url.hostname, url.port):
+                  break
+              time.sleep(1)
+          else:
+              sys.exit("the proxy never stopped")
+          for target in (("1.1.1.1", 443), ("2606:4700:4700::1111", 443), ("api.anthropic.com", 443)):
+              assert not reachable(*target), f"reached {target} without the proxy"
+          print("no-egress", flush=True)
+          PY
+          git add .
+          git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet -m synthetic
+          git bundle create "$RUNNER_TEMP/synthetic.bundle" main
+          git rev-parse HEAD >"$RUNNER_TEMP/commit"
+          sha256sum "$RUNNER_TEMP/synthetic.bundle" >"$RUNNER_TEMP/bundle.sha256"
+      - name: Run a command from the expected commit
+        id: command_run
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TEMP/source"
+          snapshot() {
+            git -C "$source" for-each-ref
+            git -C "$source" status --porcelain
+          }
+          snapshot >"$RUNNER_TEMP/source.before"
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 check.py \
+            >"$RUNNER_TEMP/command.txt" || status=$?
+          cat "$RUNNER_TEMP/command.txt"
+          [ "$status" = 3 ]
+          grep -Fx command-ran "$RUNNER_TEMP/command.txt"
+          snapshot | diff "$RUNNER_TEMP/source.before" -
+          sha256sum --check "$RUNNER_TEMP/bundle.sha256"
+      - name: Refuse a commit that the bundle does not hold
+        id: wrong_commit_refused
+        run: |
+          set -euo pipefail
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit 0000000000000000000000000000000000000000 -- python3 check.py \
+            >"$RUNNER_TEMP/wrong.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/wrong.txt"
+          [ "$status" = 125 ]
+          grep -F 'does not hold commit' "$RUNNER_TEMP/wrong.txt"
+          if grep -Fx command-ran "$RUNNER_TEMP/wrong.txt"; then exit 1; fi
+      - name: Refuse to start the workload without a guard
+        id: guard_unavailable_refused
+        run: |
+          set -euo pipefail
+          broken="$RUNNER_TEMP/broken-guard"
+          mkdir "$broken"
+          cp -R scripts devcontainer "$broken/"
+          printf '#!/bin/sh\nexit 1\n' >"$broken/devcontainer/unattended/guard.sh"
+          status=0
+          "$broken/scripts/dev/unattended" run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 check.py \
+            >"$RUNNER_TEMP/broken.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/broken.txt"
+          [ "$status" = 125 ]
+          grep -F 'unattended: docker compose' "$RUNNER_TEMP/broken.txt"
+          if grep -Fx command-ran "$RUNNER_TEMP/broken.txt"; then exit 1; fi
+      - name: Refuse to start the workload without a proxy
+        id: proxy_unavailable_refused
+        run: |
+          set -euo pipefail
+          broken="$RUNNER_TEMP/broken-proxy"
+          mkdir "$broken"
+          cp -R scripts devcontainer "$broken/"
+          printf 'raise SystemExit(1)\n' >"$broken/devcontainer/unattended/proxy.py"
+          status=0
+          "$broken/scripts/dev/unattended" run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 check.py \
+            >"$RUNNER_TEMP/broken.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/broken.txt"
+          [ "$status" = 125 ]
+          grep -F 'unattended: docker compose' "$RUNNER_TEMP/broken.txt"
+          if grep -Fx command-ran "$RUNNER_TEMP/broken.txt"; then exit 1; fi
+          # Rebuild the runner image from the reviewed files.
+          docker build --platform linux/amd64 --build-arg BASE=workflow-unattended-base \
+            -t workflow-unattended:local devcontainer/unattended
+      - name: Block listeners on the runner host and its private address
+        id: host_blocked
+        run: |
+          set -euo pipefail
+          address=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+          echo "runner address $address"
+          [ -n "$address" ]
+          mkdir "$RUNNER_TEMP/probe-root"
+          python3 -I -m http.server 8765 --bind 0.0.0.0 --directory "$RUNNER_TEMP/probe-root" >/dev/null 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          sleep 2
+          # Positive control: the listener answers on the address that the workload tries.
+          curl --silent --show-error --fail --max-time 5 "http://$address:8765/" >/dev/null
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 host.py "$address" 8765
+      - name: Start a run to inspect while it is alive
+        run: |
+          set -euo pipefail
+          nohup scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" -- python3 loss.py \
+            >"$RUNNER_TEMP/loss.txt" 2>"$RUNNER_TEMP/loss.err" &
+          echo $! >"$RUNNER_TEMP/loss.pid"
+          for _ in $(seq 300); do
+            grep -Fxq proxy-ready "$RUNNER_TEMP/loss.txt" && exit 0
+            kill -0 "$(cat "$RUNNER_TEMP/loss.pid")" || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/loss.txt" "$RUNNER_TEMP/loss.err"
+          exit 1
+      - name: Inspect mounts, ports and capabilities
+        id: isolation_inspect
+        run: |
+          set -euo pipefail
+          containers=$(docker ps --format '{{.Names}}' --filter name=workflow-unattended- | sort)
+          echo "$containers"
+          [ "$(echo "$containers" | sed -E 's/.*-//' | tr '\n' ' ')" = 'guard proxy workload ' ]
+          for container in $containers; do
+            docker inspect --format '{{.Name}} user={{.Config.User}} cap_add={{.HostConfig.CapAdd}} cap_drop={{.HostConfig.CapDrop}} security={{.HostConfig.SecurityOpt}} ports={{json .HostConfig.PortBindings}} published={{json .NetworkSettings.Ports}}' \
+              "$container" | tee "$RUNNER_TEMP/inspect.txt"
+            grep -E 'ports=(\{\}|null) published=(\{\}|null)$' "$RUNNER_TEMP/inspect.txt"
+            docker inspect --format '{{range .Mounts}}{{println .Type .Destination}}{{end}}' "$container" \
+              | tee "$RUNNER_TEMP/mounts.txt"
+            if grep -E '^bind|docker\.sock' "$RUNNER_TEMP/mounts.txt"; then exit 1; fi
+          done
+          guard=$(echo "$containers" | grep -- '-guard$')
+          docker exec "$guard" cat /proc/1/status | grep -E '^Cap(Eff|Bnd|Prm):' | tee "$RUNNER_TEMP/guard.txt"
+          [ "$(grep -cE ':[[:space:]]+0{16}$' "$RUNNER_TEMP/guard.txt")" = 3 ]
+      - name: Dump the loaded IPv4 and IPv6 rules
+        id: rule_dump
+        run: |
+          set -euo pipefail
+          guard=$(docker ps --format '{{.Names}}' --filter name=workflow-unattended- | grep -- '-guard$')
+          docker exec "$guard" /usr/sbin/nft list ruleset | tee "$RUNNER_TEMP/rules.txt"
+          for table in 'table ip workflow_v4' 'table ip6 workflow_v6'; do
+            sed -n "/^$table {/,/^}/p" "$RUNNER_TEMP/rules.txt" | grep -F 'policy drop;'
+          done
+      - name: Stop the proxy and find no other way out
+        id: proxy_loss
+        run: |
+          set -euo pipefail
+          proxy=$(docker ps --format '{{.Names}}' --filter name=workflow-unattended- | grep -- '-proxy$')
+          docker logs "$proxy" 2>&1 | tail -n 5
+          docker stop "$proxy"
+          for _ in $(seq 180); do
+            kill -0 "$(cat "$RUNNER_TEMP/loss.pid")" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/loss.txt" "$RUNNER_TEMP/loss.err"
+          grep -Fx no-egress "$RUNNER_TEMP/loss.txt"
+          grep -Fx 'unattended: the command exited with 0' "$RUNNER_TEMP/loss.err"
+      - name: Refuse private and mixed DNS answers
+        id: dns_answers_refused
+        run: |
+          set -euo pipefail
+          script=$(cat <<'PY'
+          import socket, sys, threading
+
+          sys.path.insert(0, "/usr/local/lib/workflow-unattended")
+          import proxy
+
+          ANSWERS = {
+              "api.anthropic.com": ["10.1.2.3"],
+              "api.openai.com": ["1.1.1.1", "192.168.1.1"],
+              "generativelanguage.googleapis.com": ["169.254.169.254"],
+          }
+
+
+          def resolve(host, port, **_):
+              return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in ANSWERS[host]]
+
+
+          listener = socket.create_server(("127.0.0.1", 0))
+          threading.Thread(
+              target=proxy.serve, args=(listener, list(ANSWERS), resolve), daemon=True
+          ).start()
+          failed = 0
+          for host in ANSWERS:
+              with socket.create_connection(listener.getsockname(), timeout=5) as client:
+                  client.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+                  status = client.recv(64).split(b"\r\n")[0]
+              print(host, status.decode())
+              failed += b" 403 " not in status
+          sys.exit(failed)
+          PY
+          )
+          docker run --rm --pull never --network none workflow-unattended:local python3 -I -c "$script" \
+            2>&1 | tee "$RUNNER_TEMP/dns.txt"
+          [ "$(grep -c 'resolves to an address that is not public' "$RUNNER_TEMP/dns.txt")" = 3 ]
+      - name: Give a synthetic credential to one run only
+        id: secret_private
+        run: |
+          set -euo pipefail
+          sentinel="synthetic-$(openssl rand -hex 24)"
+          (umask 077; printf %s "$sentinel" >"$RUNNER_TEMP/credential")
+          digest=$(sha256sum "$RUNNER_TEMP/credential" | cut -d' ' -f1)
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" --secret-file "$RUNNER_TEMP/credential" \
+            -- python3 secret.py "$digest" >"$RUNNER_TEMP/secret.txt" 2>&1 || status=$?
+          if grep -Fq "$sentinel" "$RUNNER_TEMP/secret.txt"; then
+            echo "the credential reached the output" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/secret.txt"
+          [ "$status" = 7 ]
+          [ -z "$(docker ps --all --quiet --filter name=workflow-unattended-)" ]
+          if docker history --no-trunc workflow-unattended:local | grep -Fq "$sentinel"; then exit 1; fi
+          rm "$RUNNER_TEMP/credential"
+      - name: Refuse a patch export from a credentialled run
+        id: export_refused_with_secret
+        run: |
+          set -euo pipefail
+          printf synthetic >"$RUNNER_TEMP/credential"
+          status=0
+          scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+            --commit "$(cat "$RUNNER_TEMP/commit")" --secret-file "$RUNNER_TEMP/credential" \
+            --patch-out "$RUNNER_TEMP/refused.patch" -- python3 edit.py || status=$?
+          [ "$status" = 2 ]
+          [ ! -e "$RUNNER_TEMP/refused.patch" ]
+      - name: Export the tracked diff to a new file
+        id: patch_export
+        run: |
+          set -euo pipefail
+          run() {
+            scripts/dev/unattended run --bundle "$RUNNER_TEMP/synthetic.bundle" \
+              --commit "$(cat "$RUNNER_TEMP/commit")" --patch-out "$RUNNER_TEMP/workload.patch" \
+              -- python3 edit.py
+          }
+          run
+          cat "$RUNNER_TEMP/workload.patch"
+          grep -Fx '+changed by the workload' "$RUNNER_TEMP/workload.patch"
+          if grep -F untracked.txt "$RUNNER_TEMP/workload.patch"; then exit 1; fi
+          git -C "$RUNNER_TEMP/source" apply --check "$RUNNER_TEMP/workload.patch"
+          sha256sum --check "$RUNNER_TEMP/bundle.sha256"
+          sha256sum "$RUNNER_TEMP/workload.patch" >"$RUNNER_TEMP/patch.sha256"
+          status=0
+          run || status=$?
+          [ "$status" = 2 ]
+          sha256sum --check "$RUNNER_TEMP/patch.sha256"
+      - name: Check that only the runs' own resources were removed
+        id: cleanup_scoped
+        run: |
+          set -euo pipefail
+          [ -z "$(docker ps --all --quiet --filter name=workflow-unattended-)" ]
+          [ "$(docker volume ls --quiet --filter name=workflow-unattended)" = workflow-unattended-decoy ]
+          [ "$(docker network ls --format '{{.Name}}' --filter name=workflow-unattended)" = workflow-unattended-decoy ]
+      - name: Print the evidence block
+        if: always()
+        env:
+          JOB_NAME: devcontainer-unattended
+          JOB_STATUS: ${{ job.status }}
+          CHECK_ARCH_GUARD: ${{ steps.arch_guard.outcome }}
+          CHECK_BASE_BUILD: ${{ steps.base_build.outcome }}
+          CHECK_VERIFY_EGRESS: ${{ steps.verify_egress.outcome }}
+          CHECK_COMMAND_RUN: ${{ steps.command_run.outcome }}
+          CHECK_WRONG_COMMIT_REFUSED: ${{ steps.wrong_commit_refused.outcome }}
+          CHECK_GUARD_UNAVAILABLE_REFUSED: ${{ steps.guard_unavailable_refused.outcome }}
+          CHECK_PROXY_UNAVAILABLE_REFUSED: ${{ steps.proxy_unavailable_refused.outcome }}
+          CHECK_HOST_BLOCKED: ${{ steps.host_blocked.outcome }}
+          CHECK_ISOLATION_INSPECT: ${{ steps.isolation_inspect.outcome }}
+          CHECK_RULE_DUMP: ${{ steps.rule_dump.outcome }}
+          CHECK_PROXY_LOSS: ${{ steps.proxy_loss.outcome }}
+          CHECK_DNS_ANSWERS_REFUSED: ${{ steps.dns_answers_refused.outcome }}
+          CHECK_SECRET_PRIVATE: ${{ steps.secret_private.outcome }}
+          CHECK_EXPORT_REFUSED_WITH_SECRET: ${{ steps.export_refused_with_secret.outcome }}
+          CHECK_PATCH_EXPORT: ${{ steps.patch_export.outcome }}
+          CHECK_CLEANUP_SCOPED: ${{ steps.cleanup_scoped.outcome }}
+        run: |
+          set -uo pipefail
+          verdict() {
+            if [ "$1" = success ]; then echo PASS; else echo FAIL; fi
+          }
+          image_arch=$(docker run --rm --pull never --user vscode workflow-unattended:local uname -m) || image_arch=none
+          {
+            echo "workflow-devcontainer-evidence v1"
+            echo "job=$JOB_NAME"
+            echo "head=$(git rev-parse HEAD)"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner_arch=$(uname -m)"
+            echo "daemon_arch=$(docker info --format '{{.Architecture}}')"
+            echo "docker_server_version=$(docker version --format '{{.Server.Version}}')"
+            echo "image_arch=$image_arch"
+            echo "runner_image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "compose_version=$(docker compose version --short)"
+            echo "check.arch_guard=$(verdict "$CHECK_ARCH_GUARD")"
+            echo "check.base_build=$(verdict "$CHECK_BASE_BUILD")"
+            echo "check.verify_egress=$(verdict "$CHECK_VERIFY_EGRESS")"
+            echo "check.command_run=$(verdict "$CHECK_COMMAND_RUN")"
+            echo "check.wrong_commit_refused=$(verdict "$CHECK_WRONG_COMMIT_REFUSED")"
+            echo "check.guard_unavailable_refused=$(verdict "$CHECK_GUARD_UNAVAILABLE_REFUSED")"
+            echo "check.proxy_unavailable_refused=$(verdict "$CHECK_PROXY_UNAVAILABLE_REFUSED")"
+            echo "check.host_blocked=$(verdict "$CHECK_HOST_BLOCKED")"
+            echo "check.isolation_inspect=$(verdict "$CHECK_ISOLATION_INSPECT")"
+            echo "check.rule_dump=$(verdict "$CHECK_RULE_DUMP")"
+            echo "check.proxy_loss=$(verdict "$CHECK_PROXY_LOSS")"
+            echo "check.dns_answers_refused=$(verdict "$CHECK_DNS_ANSWERS_REFUSED")"
+            echo "check.secret_private=$(verdict "$CHECK_SECRET_PRIVATE")"
+            echo "check.export_refused_with_secret=$(verdict "$CHECK_EXPORT_REFUSED_WITH_SECRET")"
+            echo "check.patch_export=$(verdict "$CHECK_PATCH_EXPORT")"
+            echo "check.cleanup_scoped=$(verdict "$CHECK_CLEANUP_SCOPED")"
+            echo "result=$(verdict "$JOB_STATUS")"
+          } >"$RUNNER_TEMP/evidence.txt"
+          cat "$RUNNER_TEMP/evidence.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/evidence.txt"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

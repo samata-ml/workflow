@@ -1,0 +1,4 @@
+{
+	"format": 1,
+	"rules": [{ "id": "synthetic-1", "text": "Synthetic rule used only by this fixture." }]
+}

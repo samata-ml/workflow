@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Set up a clone for contribution inside the workflow Dev Container.
+# Usage: scripts/dev/post-create [--help]
+# Run from the clone. Installs the locked npm dependencies, then points this clone's
+# core.hooksPath at .githooks when no value is set. Re-running it changes no tracked file,
+# index entry, ref or existing Git setting.
+set -euo pipefail
+
+usage="usage: scripts/dev/post-create [--help]"
+
+fail() {
+	echo "post-create: $1" >&2
+	exit 1
+}
+
+if [[ $# -gt 0 ]]; then
+	if [[ $# -eq 1 && $1 == --help ]]; then
+		echo "$usage"
+		echo "Installs npm dependencies and configures this clone's commit hook."
+		exit 0
+	fi
+	echo "$usage" >&2
+	exit 2
+fi
+
+# Preflight: nothing changes until every check has passed.
+for tool in git npm bun python3 timeout; do
+	command -v "$tool" >/dev/null || fail "$tool is not on PATH; rebuild the container (see docs/dev-containers.md)"
+done
+root=$(git rev-parse --show-toplevel) ||
+	fail "not a usable Git clone; open a standalone clone owned by your user (see docs/dev-containers.md)"
+cd "$root"
+[[ -d .git ]] ||
+	fail "$root is not an ordinary clone (a linked worktree or submodule); clone the repository again"
+
+# A failure or timeout stops here, before any Git setting is written.
+timeout 600 npm ci ||
+	fail "npm ci failed or exceeded 600 seconds; check network access, then run scripts/dev/post-create again"
+
+status=0
+current=$(git config --get core.hooksPath) || status=$?
+case $status in
+0)
+	if [[ $current != .githooks ]]; then
+		echo "post-create: keeping your core.hooksPath '$current'; the repository's formatting hook in .githooks is not active" >&2
+	fi
+	;;
+1)
+	git config --local core.hooksPath .githooks
+	echo "post-create: set core.hooksPath to .githooks in this clone"
+	;;
+*) fail "git config failed while reading core.hooksPath" ;;
+esac
+echo "post-create: ready; run 'bun run verify'"

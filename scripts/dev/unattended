@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""Run one command unattended on a disposable copy of a Git bundle, with restricted egress.
+
+    unattended run --bundle FILE --commit OID [--secret-file PATH | --patch-out NEW] -- CMD...
+    unattended verify-egress
+
+The bundle is copied into a throwaway volume and checked out at exactly OID; the locked npm
+dependencies are installed before the command starts. The command runs without capabilities
+in a network namespace that reaches only an HTTPS proxy for a few reviewed names. Nothing is
+pushed or published. `run` exits with the command's status, 125 when the launcher fails and 2
+on a usage error. See docs/unattended-dev-containers.md.
+"""
+
+import argparse
+import ipaddress
+import json
+import os
+import random
+import re
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+RECIPE = ROOT / "devcontainer" / "unattended"
+COMPOSE = RECIPE / "compose.yaml"
+BASE_IMAGE = "workflow-unattended-base"
+IMAGE = "workflow-unattended:local"
+FAILURE = 125
+BUILD_TIMEOUT = 1800
+STAGE_TIMEOUT = 900
+READY_TIMEOUT = 60
+TIMEOUT = 120
+SECRET_LIMIT = 65536
+SECRET_DIR = "/run/workflow-secret"
+SECRET_FILE = f"{SECRET_DIR}/credential"
+# Receive the credential on stdin into the tmpfs, run the command without it on stdin and
+# remove the file again. The command's status is the container's status.
+WITH_SECRET = (
+    'umask 077; cat >"$WORKFLOW_SECRET_FILE" || exit 125; '
+    '"$@" </dev/null; status=$?; rm -f "$WORKFLOW_SECRET_FILE"; exit "$status"'
+)
+PROBE_COMMAND = ["python3", "-I", "/usr/local/lib/workflow-unattended/probe.py"]
+PROBES = (
+    "unprivileged",
+    "loopback",
+    "proxy_allowed_tls",
+    "embedded_dns_blocked",
+    "direct_ipv4_blocked",
+    "direct_ipv6_blocked",
+    "direct_udp_blocked",
+    "host_gateway_blocked",
+    "metadata_blocked",
+    "proxy_other_port_blocked",
+    "proxy_refuses_unlisted_name",
+    "proxy_refuses_ip_literal",
+    "proxy_refuses_other_port",
+)
+
+
+class Refused(Exception):
+    pass
+
+
+class Interrupted(BaseException):
+    pass
+
+
+def docker(
+    *argv: str,
+    timeout: float | None = None,
+    check: bool = True,
+    env: dict | None = None,
+    **streams,
+):
+    """Run one Docker command with a timeout; output is captured unless redirected."""
+    streams.setdefault("stdout", subprocess.PIPE)
+    streams.setdefault("stderr", subprocess.PIPE)
+    if "input" not in streams:
+        streams.setdefault("stdin", subprocess.DEVNULL)
+    verb = " ".join(argv[:2]) if argv[0] == "compose" else argv[0]
+    try:
+        result = subprocess.run(
+            ["docker", *argv],
+            env=env,
+            timeout=TIMEOUT if timeout is None else timeout,
+            check=False,
+            **streams,
+        )
+    except subprocess.TimeoutExpired:
+        raise Refused(f"docker {verb} timed out") from None
+    except OSError as exc:
+        raise Refused(f"cannot run docker: {exc}") from None
+    if check and result.returncode != 0:
+        detail = (result.stderr or b"").decode(errors="replace").strip()
+        raise Refused(f"docker {verb} failed (exit {result.returncode}) {detail}".rstrip())
+    return result
+
+
+def output(*argv: str) -> str:
+    return docker(*argv).stdout.decode(errors="replace").strip()
+
+
+def preflight() -> None:
+    """Refuse before creating anything: this needs native Linux, a local Engine and Compose."""
+    if sys.version_info < (3, 11):
+        raise Refused("Python 3.11 or newer is required")
+    if sys.platform != "linux":
+        raise Refused("only native Linux is supported")
+    host = os.environ.get("DOCKER_HOST") or output(
+        "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
+    )
+    if not host.strip().startswith("unix://"):
+        raise Refused(f"only a local Docker daemon is supported, not '{host.strip()}'")
+    version = output("version", "--format", "{{.Server.Version}}")
+    major = re.match(r"(\d+)\.", version)
+    if not major or int(major.group(1)) < 28:
+        raise Refused(f"Docker Engine 28 or newer is required, found '{version}'")
+    docker("compose", "version")
+
+
+def load_config() -> dict:
+    return json.loads((RECIPE / "config.json").read_text(encoding="utf-8"))
+
+
+def build() -> None:
+    print("unattended: building the locked base and the runner image", file=sys.stderr)
+    for argv in (
+        ("build", "-t", BASE_IMAGE, str(ROOT / "devcontainer" / "base")),
+        ("build", "--build-arg", f"BASE={BASE_IMAGE}", "-t", IMAGE, str(RECIPE)),
+    ):
+        docker(*argv, timeout=BUILD_TIMEOUT, stdout=2, stderr=None)
+
+
+def used_subnets() -> list:
+    """Subnets of existing Docker networks and of the host's routes."""
+    found = []
+    ids = output("network", "ls", "--quiet").split()
+    if ids:
+        template = "{{range .IPAM.Config}}{{.Subnet}} {{end}}"
+        for text in output("network", "inspect", "--format", template, *ids).split():
+            found.append(ipaddress.ip_network(text, strict=False))
+    try:
+        routes = Path("/proc/net/route").read_text(encoding="ascii").splitlines()[1:]
+    except OSError:
+        return found
+    for fields in (line.split() for line in routes):
+        address = ipaddress.ip_address(bytes.fromhex(fields[1])[::-1])
+        mask = ipaddress.ip_address(bytes.fromhex(fields[7])[::-1])
+        if int(mask):  # The default route overlaps everything.
+            found.append(ipaddress.ip_network(f"{address}/{mask}", strict=False))
+    return found
+
+
+def free_subnet():
+    used = [network for network in used_subnets() if network.version == 4]
+    for third in random.sample(range(256), 256):
+        candidate = ipaddress.ip_network(f"10.213.{third}.0/24")
+        if not any(candidate.overlaps(network) for network in used):
+            return candidate
+    raise Refused("no free subnet for the internal network")
+
+
+def confinement(run_id: str, name: str) -> list[str]:
+    """Options shared by the staging, workload and export containers."""
+    return [
+        "--rm",
+        "--pull",
+        "never",
+        "--name",
+        f"{run_id}-{name}",
+        "--user",
+        "vscode",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--mount",
+        f"type=volume,source={run_id}-workspace,target=/workspace",
+    ]
+
+
+def workload_arguments(run_id: str, config: dict, proxy: str, command: list, secret: bool):
+    url = f"http://{proxy}:{config['proxyPort']}"
+    argv = ["run", *confinement(run_id, "workload"), "--init", "--log-driver", "none"]
+    argv += ["--network", f"container:{run_id}-guard", "--workdir", "/workspace/repo"]
+    argv += ["--memory", config["workloadMemory"]]
+    argv += ["--pids-limit", str(config["workloadPidsLimit"])]
+    for name in ("HTTPS_PROXY", "https_proxy"):
+        argv += ["--env", f"{name}={url}"]
+    for name in ("NO_PROXY", "no_proxy"):
+        argv += ["--env", f"{name}=localhost,127.0.0.1,::1"]
+    if not secret:
+        return [*argv, IMAGE, *command]
+    argv += ["--interactive", "--env", f"WORKFLOW_SECRET_FILE={SECRET_FILE}"]
+    argv += ["--tmpfs", f"{SECRET_DIR}:rw,noexec,nosuid,size=128k,uid=1000,gid=1000,mode=0700"]
+    return [*argv, IMAGE, "bash", "-c", WITH_SECRET, "bash", *command]
+
+
+def export_patch(run_id: str, commit: str, destination: Path) -> None:
+    """Write the tracked diff from the pinned commit to a new file, or nothing at all."""
+    handle, temporary = tempfile.mkstemp(prefix=".patch-", dir=destination.parent)
+    try:
+        with os.fdopen(handle, "wb") as sink:
+            docker(
+                "run",
+                *confinement(run_id, "export"),
+                "--network",
+                "none",
+                "--workdir",
+                "/workspace/repo",
+                IMAGE,
+                *("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"),
+                *("diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv"),
+                commit,
+                "--",
+                stdout=sink,
+            )
+        try:
+            os.link(temporary, destination)  # Fails rather than overwrite.
+        except OSError as exc:
+            raise Refused(f"cannot write the patch {destination}: {exc}") from None
+    finally:
+        os.unlink(temporary)
+
+
+def cleanup(created: list[tuple[tuple[str, ...], dict | None]]) -> None:
+    """Remove only what this run created, newest first."""
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)
+    for command, env in reversed(created):
+        try:
+            result = docker(*command, check=False, env=env)
+        except Refused as exc:
+            print(f"unattended: cleanup: {exc}", file=sys.stderr)
+            continue
+        error = (result.stderr or b"").decode(errors="replace").strip()
+        if result.returncode != 0 and "No such" not in error:
+            print(f"unattended: cleanup: {error}", file=sys.stderr)
+
+
+def launch(
+    bundle: Path,
+    commit: str,
+    command: list,
+    secret: bytes | None = None,
+    patch: Path | None = None,
+    capture: bool = False,
+) -> tuple[int, str]:
+    """Stage, start the guard and proxy, run the command and remove everything again."""
+    config = load_config()
+    run_id = f"workflow-unattended-{secrets.token_hex(6)}"
+    created: list[tuple[tuple[str, ...], dict | None]] = []
+    try:
+        build()
+        subnet = free_subnet()
+        env = {
+            **os.environ,
+            "IMAGE": IMAGE,
+            "RUN_ID": run_id,
+            "SUBNET": str(subnet),
+            "PROXY_ADDRESS": str(subnet[2]),
+            "GUARD_ADDRESS": str(subnet[3]),
+            "PROXY_PORT": str(config["proxyPort"]),
+        }
+        compose = ("compose", "--project-name", run_id, "--file", str(COMPOSE))
+
+        created.append((("volume", "rm", "--force", f"{run_id}-workspace"), None))
+        docker("volume", "create", f"{run_id}-workspace")
+        created.append((("rm", "--force", f"{run_id}-stage"), None))
+        with bundle.open("rb") as source:
+            docker(
+                "run",
+                *confinement(run_id, "stage"),
+                "--interactive",
+                IMAGE,
+                "workflow-stage",
+                commit,
+                stdin=source,
+                stdout=2,
+                stderr=None,
+                timeout=STAGE_TIMEOUT,
+            )
+
+        created.append(((*compose, "down", "--volumes", "--remove-orphans"), env))
+        docker(
+            *compose,
+            *("up", "--detach", "--no-build", "--wait", "--wait-timeout", str(READY_TIMEOUT)),
+            env=env,
+            timeout=READY_TIMEOUT + TIMEOUT,
+        )
+
+        created.append((("rm", "--force", f"{run_id}-workload"), None))
+        streams = {"stdout": subprocess.PIPE if capture else None, "stderr": None}
+        if secret is not None:
+            # The command may print the credential: keep none of its output.
+            streams = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            streams["input"] = secret
+        result = docker(
+            *workload_arguments(run_id, config, env["PROXY_ADDRESS"], command, secret is not None),
+            check=False,
+            timeout=config["workloadTimeoutSeconds"],
+            **streams,
+        )
+        if patch is not None:
+            created.append((("rm", "--force", f"{run_id}-export"), None))
+            export_patch(run_id, commit, patch)
+    finally:
+        cleanup(created)
+    text = result.stdout.decode(errors="replace") if capture else ""
+    return result.returncode, text
+
+
+def read_secret(path: str) -> bytes:
+    try:
+        with open(path, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise Refused(f"{path} is not a regular file")
+            data = handle.read(SECRET_LIMIT + 1)
+    except OSError as exc:
+        raise Refused(f"cannot read the secret file: {exc}") from None
+    if not data or len(data) > SECRET_LIMIT:
+        raise Refused(f"the secret file must hold between 1 and {SECRET_LIMIT} bytes")
+    return data
+
+
+def run(args: argparse.Namespace) -> int:
+    bundle = Path(args.bundle)
+    if not bundle.is_file():
+        raise Refused(f"cannot read the bundle {bundle}")
+    secret = None if args.secret_file is None else read_secret(args.secret_file)
+    patch = None if args.patch_out is None else Path(args.patch_out).resolve()
+    if patch is not None and not patch.parent.is_dir():
+        raise Refused(f"{patch.parent} is not a directory")
+    preflight()
+    status, _ = launch(bundle, args.commit, args.workload, secret=secret, patch=patch)
+    print(f"unattended: the command exited with {status}", file=sys.stderr)
+    return status
+
+
+def synthetic_bundle(directory: Path) -> tuple[Path, str]:
+    """A one-commit repository with no project content, as a bundle."""
+    repo = directory / "repo"
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def git(*argv: str) -> str:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(repo), *argv],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT,
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Refused(f"cannot build the synthetic bundle: {exc}") from None
+        return result.stdout.strip()
+
+    repo.mkdir()
+    git("init", "--quiet", "--initial-branch=main")
+    (repo / "README.md").write_text("synthetic\n", encoding="utf-8")
+    git("add", "README.md")
+    identity = ("-c", "user.name=probe", "-c", "user.email=probe@example.invalid")
+    git(*identity, "commit", "--quiet", "--no-gpg-sign", "--message", "synthetic")
+    bundle = directory / "synthetic.bundle"
+    git("bundle", "create", str(bundle), "main")
+    return bundle, git("rev-parse", "HEAD")
+
+
+def verify_egress(_args: argparse.Namespace) -> int:
+    preflight()
+    with tempfile.TemporaryDirectory() as directory:
+        bundle, commit = synthetic_bundle(Path(directory))
+        status, text = launch(bundle, commit, PROBE_COMMAND, capture=True)
+    lines = text.splitlines()
+    failed = status != 0
+    for probe in PROBES:
+        passed = f"PASS {probe}" in lines and f"FAIL {probe}" not in lines
+        failed = failed or not passed
+        print(f"{'PASS' if passed else 'FAIL'} {probe}")
+    print(f"RESULT {'FAIL' if failed else 'PASS'}")
+    return 1 if failed else 0
+
+
+def parse(argv: list[str]) -> argparse.Namespace:
+    """Everything after the first `--` belongs to the workload, unread."""
+    split = argv.index("--") if "--" in argv else len(argv)
+    top = argparse.ArgumentParser(
+        prog="unattended", description=__doc__.split("\n")[0], allow_abbrev=False
+    )
+    actions = top.add_subparsers(dest="action", required=True)
+    start = actions.add_parser(
+        "run",
+        help="run a command on a bundle; give the command after --",
+        allow_abbrev=False,
+    )
+    start.add_argument("--bundle", required=True, help="a reviewed, complete Git bundle")
+    start.add_argument("--commit", required=True, help="the full commit ID to check out")
+    extra = start.add_mutually_exclusive_group()
+    extra.add_argument("--secret-file", help="a short-lived, scoped credential")
+    extra.add_argument("--patch-out", help="a new file for the tracked diff")
+    actions.add_parser("verify-egress", help="check the network restrictions", allow_abbrev=False)
+    args = top.parse_args(argv[:split])
+    args.workload = argv[split + 1 :]
+    if args.action == "verify-egress":
+        if split != len(argv):
+            top.error("verify-egress takes no command")
+        return args
+    if not args.workload:
+        top.error("give the command to run after --")
+    if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
+        top.error("--commit must be a full 40-character lowercase commit ID")
+    if args.patch_out is not None and os.path.lexists(args.patch_out):
+        top.error(f"--patch-out {args.patch_out} already exists")
+    return args
+
+
+def interrupted(number: int, _frame: object) -> None:
+    raise Interrupted(number)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse(sys.argv[1:] if argv is None else argv)
+    previous = {n: signal.signal(n, interrupted) for n in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        return run(args) if args.action == "run" else verify_egress(args)
+    except Refused as exc:
+        print(f"unattended: {exc}", file=sys.stderr)
+        return FAILURE
+    except Interrupted:
+        print("unattended: interrupted", file=sys.stderr)
+        return FAILURE
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

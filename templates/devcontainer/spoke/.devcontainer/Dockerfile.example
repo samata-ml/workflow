@@ -1,0 +1,6 @@
+# Example thin child of the workflow base, for a repository that needs its own tools.
+# `render --dockerfile` writes this as .devcontainer/Dockerfile with the pinned base.
+FROM @WORKFLOW_DEVCONTAINER_IMAGE@
+
+# Install the repository's own locked, checksum-verified tools here.
+RUN install -d /usr/local/share/repository-overlay
