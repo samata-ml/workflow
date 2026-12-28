@@ -28,16 +28,16 @@ An adopting repository installs one reviewed workflow revision into an ignored `
 
 1. Add `.workflow/`, `.claude/settings.local.json`, `.claude/worktrees/` and `.worktrees/` to `.gitignore`. Every worktree directory inside the primary checkout must be ignored, or the reviewer guard refuses it.
 2. Copy `templates/public-release/install_workflow.py` from the reviewed workflow commit to `scripts/dev/install-workflow.py`.
-3. Commit `scripts/dev/workflow.lock.json`, starting from `templates/public-release/workflow.lock.example.json`. Take `commit` and `bundle.sha256` from the release's `release-manifest.json`, set both bundle URLs to that release's tag, list the skills to install in sorted order, and keep the signer. The lock pins cosign by version and per-platform SHA-256. Check those digests against the cosign release when you change them.
+3. Commit `scripts/dev/workflow.lock.json`, starting from `templates/public-release/workflow.lock.example.json`. Take `commit` and `bundle.sha256` from the release's `release-manifest.json`, set both bundle URLs to that release's tag, list the skills to install in sorted order, and keep the signer. Copy `image` from the release manifest too, or delete `image` from the lock when the release has none. The lock pins cosign by version and per-platform SHA-256. Check those digests against the cosign release when you change them.
 4. Install, from a checkout of the trusted ref (local `main`) only, because `install` also writes the launcher that reviewer sessions run:
 
    ```bash
    python3 scripts/dev/install-workflow.py install
    ```
 
-`verify` makes the same checks without installing and prints one JSON result. Exit status `0` is success, `1` a verification or guard failure and `2` a usage or lock-format error.
+`verify` makes the same checks without installing and prints one JSON result. When the lock has `image`, `verify` also checks, anonymously, that the registry serves an index with exactly that digest, that it holds `linux/amd64` and `linux/arm64`, and that its cosign signature matches the lock's signer. `image.reference` is a repository name without tag or digest. `install` does not check the image, so run `verify` after you change the pin. Exit status `0` is success, `1` a verification or guard failure and `2` a usage or lock-format error.
 
-Downloading needs `github.com`, the release asset host it redirects to (`release-assets.githubusercontent.com` or `objects.githubusercontent.com`) and the Sigstore TUF host (`tuf-repo-cdn.sigstore.dev`). Once the lock gains `image`, `ghcr.io` is needed too.
+Downloading needs `github.com`, the release asset host it redirects to (`release-assets.githubusercontent.com` or `objects.githubusercontent.com`) and the Sigstore TUF host (`tuf-repo-cdn.sigstore.dev`). Once the lock gains `image`, `verify` also needs `ghcr.io` and the blob host it redirects to (`pkg-containers.githubusercontent.com`).
 
 One install serves the primary checkout and every linked worktree, at the primary checkout's `.workflow/`. A clone whose Git directory is not named `.git` (bare or separate Git directory) is refused. Every command also refuses when `.workflow/` is not ignored, or when the current worktree, the primary checkout or the trusted ref tracks anything under `.workflow/`, because checking out such a branch would silently replace installed files.
 

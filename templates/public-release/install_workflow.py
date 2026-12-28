@@ -25,6 +25,8 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -45,6 +47,14 @@ LAUNCHER = ".workflow/bin/install_workflow.py"
 DEFAULT_TRUSTED_REF = "refs/heads/main"
 PLATFORMS = ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64")
 CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT, COSIGN_TIMEOUT = 30, 300, 120
+# A lock's image is a repository name without tag or digest; the digest is its own key.
+IMAGE_REFERENCE = r"[a-z0-9.-]+(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)+"
+IMAGE_PLATFORMS = ("linux/amd64", "linux/arm64")
+INDEX_TYPES = (
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+)
+REGISTRY_LIMIT = 4 * 1024 * 1024
 # The variables each supported client starts with, reproduced in docs/consumer-adoption.md.
 # "{profile}" is the clone-local .workflow/profile/ and None keeps the inherited value. Claude
 # Code keeps the real HOME, through which it finds its macOS keychain sign-in. Codex reads user
@@ -304,7 +314,7 @@ def parse_lock(data: bytes) -> dict:
         raise Usage("lock: skills must be sorted and free of duplicates")
     if "image" in lock:
         image = fields(lock["image"], "image", {"reference", "digest"})
-        matching(image["reference"], "image.reference", r"\S+")
+        matching(image["reference"], "image.reference", IMAGE_REFERENCE)
         matching(image["digest"], "image.digest", r"sha256:[0-9a-f]{64}")
     return lock
 
@@ -354,6 +364,70 @@ def verify_attestation(
     if result.returncode:
         detail = result.stderr.decode("utf-8", errors="replace").strip()
         raise Refused(f"attestation verification failed: {detail}")
+
+
+def verify_signature(cosign: Path, image: str, signer: dict, environment: dict) -> None:
+    command = [str(cosign), "verify"]
+    command += ["--certificate-identity", signer["identity"]]
+    command += ["--certificate-oidc-issuer", signer["issuer"], image]
+    try:
+        result = subprocess.run(
+            command,
+            env=environment,
+            cwd=environment["HOME"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=COSIGN_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise Refused(f"cosign took over {COSIGN_TIMEOUT} s") from error
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise Refused(f"image signature verification failed: {detail}")
+
+
+def registry_read(request: urllib.request.Request) -> bytes:
+    with urllib.request.urlopen(request, timeout=CONNECT_TIMEOUT) as response:
+        data = response.read(REGISTRY_LIMIT + 1)
+    if len(data) > REGISTRY_LIMIT:
+        raise Refused(f"registry response is over {REGISTRY_LIMIT} bytes: {request.full_url}")
+    return data
+
+
+def registry_token(challenge: str, repository: str) -> str:
+    """Return the anonymous pull token that the registry's Bearer challenge offers."""
+    values = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
+    realm = values.get("realm", "")
+    if not challenge.startswith("Bearer ") or not realm.startswith("https://"):
+        raise Refused(f"the registry offers no anonymous HTTPS token: {challenge!r}")
+    query = {"scope": values.get("scope", f"repository:{repository}:pull")}
+    if "service" in values:
+        query["service"] = values["service"]
+    request = urllib.request.Request(f"{realm}?{urllib.parse.urlencode(query)}")
+    try:
+        answer = json.loads(registry_read(request))
+        token = answer.get("token") or answer["access_token"]
+    except (ValueError, KeyError, AttributeError) as error:
+        raise Refused(f"unreadable registry token from {realm}") from error
+    return str(token)
+
+
+def image_manifest(reference: str, digest: str) -> bytes:
+    """Fetch the manifest `digest` of the image repository `reference` anonymously."""
+    host, repository = reference.split("/", 1)
+    url = f"https://{host}/v2/{repository}/manifests/{digest}"
+    request = urllib.request.Request(url, headers={"Accept": ", ".join(INDEX_TYPES)})
+    try:
+        return registry_read(request)
+    except urllib.error.HTTPError as error:
+        if error.code != 401:
+            raise Refused(f"the registry answered {error.code} for {url}") from error
+        challenge = error.headers.get("WWW-Authenticate", "")
+    # Unredirected, so the token never follows a redirect to another host.
+    token = registry_token(challenge, repository)
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
+    return registry_read(request)
 
 
 def platform_key() -> str:
@@ -442,8 +516,8 @@ def read_bundle(data: bytes, commit: str) -> dict[str, tuple[int, bytes]]:
     return files
 
 
-def fetch_bundle(clone: Clone, lock: dict, fetch, verifier) -> dict[str, tuple[int, bytes]]:
-    """Download and verify the locked bundle: digest, attestation, then contents."""
+def verifier_environment(clone: Clone) -> dict[str, str]:
+    """Return cosign's environment, with its HOME and TUF cache inside `.workflow/tools/`."""
     tools = clone.confine(clone.workflow / "tools")
     tools.mkdir(parents=True, exist_ok=True)
     home = clone.confine(tools / "home")
@@ -451,7 +525,13 @@ def fetch_bundle(clone: Clone, lock: dict, fetch, verifier) -> dict[str, tuple[i
     home.mkdir(exist_ok=True)
     cache.mkdir(exist_ok=True)
     environment = {key: os.environ[key] for key in VERIFIER_ENVIRONMENT if key in os.environ}
-    environment |= {"HOME": str(home), "TUF_ROOT": str(cache)}
+    return environment | {"HOME": str(home), "TUF_ROOT": str(cache)}
+
+
+def fetch_bundle(clone: Clone, lock: dict, fetch, verifier) -> dict[str, tuple[int, bytes]]:
+    """Download and verify the locked bundle: digest, attestation, then contents."""
+    environment = verifier_environment(clone)
+    tools = clone.workflow / "tools"
     with tempfile.TemporaryDirectory(dir=tools) as temporary:
         bundle = Path(temporary) / BUNDLE_ASSET
         attestation = Path(temporary) / ATTESTATION_ASSET
@@ -468,6 +548,30 @@ def fetch_bundle(clone: Clone, lock: dict, fetch, verifier) -> dict[str, tuple[i
     if missing:
         raise Refused(f"the verified bundle lacks: {missing}")
     return files
+
+
+def check_image(clone: Clone, lock: dict, fetch, registry, image_verifier) -> None:
+    """Verify the locked image index: its digest, both platforms, then its signature."""
+    reference, digest = lock["image"]["reference"], lock["image"]["digest"]
+    data = registry(reference, digest)
+    if f"sha256:{sha256(data)}" != digest:
+        raise Refused(f"the image index of {reference} does not have the locked digest {digest}")
+    try:
+        index = json.loads(data)
+        if index["mediaType"] not in INDEX_TYPES:
+            raise Refused(f"the locked image digest is not an image index: {index['mediaType']}")
+        found = {
+            f"{entry['platform']['os']}/{entry['platform']['architecture']}"
+            for entry in index["manifests"]
+        }
+    except (ValueError, KeyError, TypeError) as error:
+        raise Refused(f"unreadable image index: {error!r}") from error
+    missing = sorted(set(IMAGE_PLATFORMS) - found)
+    if missing:
+        raise Refused(f"the image index lacks: {missing}")
+    environment = verifier_environment(clone)
+    cosign = pinned_cosign(clone, lock["verifier"], fetch)
+    image_verifier(cosign, f"{reference}@{digest}", lock["signer"], environment)
 
 
 # Install
@@ -949,7 +1053,15 @@ def start_session(clone: Clone, args, client: list[str], trusted: str, script: P
     os.execvpe(client[0], client, client_environment(args.client, clone.profile))
 
 
-def main(argv=None, *, fetch=download, verifier=verify_attestation, script=__file__) -> int:
+def main(
+    argv=None,
+    *,
+    fetch=download,
+    verifier=verify_attestation,
+    registry=image_manifest,
+    image_verifier=verify_signature,
+    script=__file__,
+) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     client = []
     if "--" in argv:
@@ -975,6 +1087,8 @@ def main(argv=None, *, fetch=download, verifier=verify_attestation, script=__fil
         if args.command == "install":
             install(clone, lock, digest, files)
             print(f"installed {lock['commit']} into {clone.workflow}", file=sys.stderr)
+        elif "image" in lock:
+            check_image(clone, lock, fetch, registry, image_verifier)
     except Usage as error:
         print(f"usage error: {error}", file=sys.stderr)
         return 2
@@ -985,6 +1099,8 @@ def main(argv=None, *, fetch=download, verifier=verify_attestation, script=__fil
         return 1
     if args.command == "verify":
         result = {"ok": True, "commit": lock["commit"], "skills": lock["skills"]}
+        if "image" in lock:
+            result["image"] = lock["image"]
         print(json.dumps(result))
     return 0
 

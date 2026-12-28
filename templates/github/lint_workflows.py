@@ -24,7 +24,7 @@ SELF_HOSTED = re.compile(r"\bself-hosted\b")
 SECRET_REF = re.compile(r"\bsecrets\.([A-Za-z0-9_]+)")
 ALLOWED_PERMISSION_VALUES = {"read", "none"}
 # Writable only in a `release`-environment job of a `workflow_dispatch`-only workflow.
-RELEASE_WRITE_PERMISSIONS = {"contents", "id-token", "attestations"}
+RELEASE_WRITE_PERMISSIONS = {"contents", "id-token", "attestations", "packages"}
 # A block-style mapping entry: optional list marker, a plain key, then `:` and the value.
 MAPPING_ENTRY = re.compile(r"^(\s*(?:-\s+)?)([^\s\"'#{\[\-][^:]*?|-[^\s:][^:]*?):(?:\s+(.*))?$")
 BLOCK_SCALAR = re.compile(r"^[|>][-+0-9]*$")

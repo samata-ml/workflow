@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the deterministic workflow bundle and release manifest from one reviewed commit.
 
-Run from the source checkout. Exit 0 on success, 1 when the build is refused and 2 on a
+Run from the source checkout. `check-image` and `add-image` are the publish job's two image
+steps. Exit 0 on success, 1 when the build is refused and 2 on a
 usage error.
 """
 
@@ -32,6 +33,8 @@ SIGNER_ISSUER = "https://token.actions.githubusercontent.com"
 BUNDLE_ASSET = "workflow-bundle.tar.gz"
 ATTESTATION_ASSET = f"{BUNDLE_ASSET}.sigstore.json"
 BUNDLE_MANIFEST = "bundle-manifest.json"
+IMAGE_REPOSITORY = "ghcr.io/samata-ml/workflow-devcontainer"
+IMAGE_MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 # Bundle-set paths outside the skill directories; each must be tracked in the built commit.
 BUNDLE_FILES = ("subagents/codebase-scout.md", "templates/public-release/install_workflow.py")
 
@@ -250,14 +253,70 @@ def build(source: str, bundle_path: Path, manifest_path: Path) -> None:
         path.write_bytes(content)
 
 
-def main() -> int:
+def check_image_archive(path: Path, platform: str) -> None:
+    """Refuse an OCI-layout archive that is not exactly one image manifest of `platform`."""
+    with tarfile.open(path) as archive:
+
+        def document(name: str) -> dict:
+            return json.load(archive.extractfile(name))
+
+        def blob(descriptor: dict) -> dict:
+            return document("blobs/" + descriptor["digest"].replace(":", "/", 1))
+
+        entries = document("index.json")["manifests"]
+        # An attestation turns the entry into a nested index, or adds a second entry.
+        if len(entries) != 1 or entries[0]["mediaType"] != IMAGE_MANIFEST_TYPE:
+            raise ValueError(f"{path.name} must list exactly one image manifest: {entries}")
+        config = blob(blob(entries[0])["config"])
+    for source in (config, entries[0].get("platform", config)):
+        found = f"{source['os']}/{source['architecture']}"
+        if found != platform:
+            raise ValueError(f"{path.name} holds a {found} image, not {platform}")
+
+
+def add_image(manifest_path: Path, digest: str) -> None:
+    """Record the signed image index in the release manifest."""
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError(f"not an image digest: {digest!r}")
+    manifest = json.loads(manifest_path.read_bytes())
+    if "image" in manifest:
+        raise ValueError("the release manifest already records an image")
+    manifest["image"] = {"reference": IMAGE_REPOSITORY, "digest": digest}
+    manifest_path.write_bytes(encode(manifest))
+
+
+def image_command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check-image", help="check one built OCI-layout archive")
+    check.add_argument("--archive", required=True, type=Path)
+    check.add_argument("--platform", required=True, choices=("linux/amd64", "linux/arm64"))
+    record = commands.add_parser("add-image", help="record the image index digest")
+    record.add_argument("--digest", required=True)
+    record.add_argument("--release-manifest", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "check-image":
+            check_image_archive(args.archive, args.platform)
+        else:
+            add_image(args.release_manifest, args.digest)
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
+        print(f"image refused: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (["check-image"], ["add-image"]):
+        return image_command(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True, help="full commit ID in the source checkout")
     parser.add_argument("--bundle", required=True, type=Path, help="bundle output file")
     parser.add_argument(
         "--release-manifest", required=True, type=Path, help="release manifest output file"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         build(args.source, args.bundle, args.release_manifest)
     except (OSError, ValueError) as error:

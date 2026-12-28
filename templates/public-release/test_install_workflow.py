@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -192,6 +193,9 @@ class AdopterCase(Releases):
         self.profile = self.workflow / "profile"
         self.downloads: list[str] = []
         self.environments: list[dict] = []
+        self.indexes: dict[str, bytes] = {}
+        self.signatures: dict[str, str] = {}
+        self.verified: list[tuple[str, dict]] = []
         self.attested: dict[str, str] = {}
         self.assets: dict[str, bytes] = {"https://example.invalid/cosign": COSIGN}
         init(self.repo)
@@ -237,6 +241,33 @@ class AdopterCase(Releases):
         if claim != {"identity": signer["identity"], "sha256": sha256(bundle.read_bytes())}:
             raise install_workflow.Refused("attestation verification failed")
 
+    def publish_image(
+        self, name: str, platforms=("amd64", "arm64"), identity: str | None = None
+    ) -> dict:
+        """Serve an image index, sign it and return its lock entry."""
+        entries = [
+            {"digest": f"sha256:{sha256((name + arch).encode())}", "platform": platform}
+            for arch in platforms
+            for platform in [{"os": "linux", "architecture": arch}]
+        ]
+        data = json.dumps(
+            {"mediaType": "application/vnd.oci.image.index.v1+json", "manifests": entries}
+        ).encode()
+        image = {"reference": "ghcr.io/samata-ml/x", "digest": f"sha256:{sha256(data)}"}
+        self.indexes[image["digest"]] = data
+        self.signatures[f"{image['reference']}@{image['digest']}"] = (
+            identity or install_workflow.SIGNER["identity"]
+        )
+        return image
+
+    def registry(self, reference: str, digest: str) -> bytes:
+        return self.indexes[digest]
+
+    def image_verifier(self, cosign, image, signer, environment) -> None:
+        self.verified.append((image, environment))
+        if self.signatures.get(image) != signer["identity"]:
+            raise install_workflow.Refused("image signature verification failed")
+
     def set_lock(self, lock: dict, root: Path | None = None) -> None:
         write(root or self.repo, LOCK, json.dumps(lock, indent=2) + "\n")
 
@@ -250,7 +281,11 @@ class AdopterCase(Releases):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 try:
                     code = install_workflow.main(
-                        list(argv), fetch=self.fetch, verifier=self.verifier
+                        list(argv),
+                        fetch=self.fetch,
+                        verifier=self.verifier,
+                        registry=self.registry,
+                        image_verifier=self.image_verifier,
                     )
                 except SystemExit as error:
                     code = error.code
@@ -428,6 +463,9 @@ class InstallTests(AdopterCase):
             "unsorted skills": self.first.lock(skills=["beta", "alpha"]),
             "duplicate skills": self.first.lock(skills=["alpha", "alpha"]),
             "skill name": self.first.lock(skills=["../alpha"]),
+            "tagged image": self.first.lock(
+                image={"reference": "ghcr.io/samata-ml/x:latest", "digest": f"sha256:{'0' * 64}"}
+            ),
         }
         for label, bad in cases.items():
             with self.subTest(label):
@@ -637,6 +675,51 @@ class InstallTests(AdopterCase):
         after = self.snapshot()
         del before["state.json"], after["state.json"]
         self.assertEqual(after, before)
+
+    def assertVerifyFails(self, image: dict, message: str) -> None:
+        self.set_lock(self.first.lock(image=image))
+        code, out, err = self.run_main("verify")
+        self.assertEqual(code, 1, err)
+        self.assertIn(message, err)
+        self.assertFalse(json.loads(out)["ok"])
+
+    def test_verify_checks_the_image_digest_platforms_and_signature(self):
+        image = self.publish_image("good")
+        self.set_lock(self.first.lock(image=image))
+        code, out, err = self.run_main("verify")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["image"], image)
+        [(verified, environment)] = self.verified
+        self.assertEqual(verified, f"ghcr.io/samata-ml/x@{image['digest']}")
+        self.assertEqual(environment["HOME"], str(self.workflow / "tools" / "home"))
+
+        for arch in ("amd64", "arm64"):
+            with self.subTest(only=arch):
+                self.assertVerifyFails(self.publish_image(arch, (arch,)), "the image index lacks")
+        other = image | {"digest": f"sha256:{'0' * 64}"}
+        self.indexes[other["digest"]] = self.indexes[image["digest"]]
+        self.assertVerifyFails(other, "does not have the locked digest")
+        forged = self.publish_image("forged", identity="someone else")
+        self.assertVerifyFails(forged, "image signature verification failed")
+        unsigned = self.publish_image("unsigned")
+        del self.signatures[f"ghcr.io/samata-ml/x@{unsigned['digest']}"]
+        self.assertVerifyFails(unsigned, "image signature verification failed")
+
+    def test_reverting_the_lock_restores_the_bundle_and_the_image_pin_together(self):
+        old, new = self.publish_image("old"), self.publish_image("new")
+        self.set_lock(self.first.lock(image=old))
+        save(self.repo)
+        self.set_lock(self.second.lock(image=new))
+        save(self.repo)
+        self.install()
+        git(self.repo, "revert", "--no-edit", "HEAD")
+        self.install()
+        code, out, err = self.run_main("verify")
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertEqual((result["commit"], result["image"]), (self.first.commit, old))
+        state = json.loads((self.workflow / "state.json").read_bytes())
+        self.assertEqual(state["commit"], self.first.commit)
 
     def test_install_refuses_an_unignored_workflow_directory(self):
         write(self.repo, ".gitignore", ".worktrees/\n")
@@ -1175,6 +1258,53 @@ class ProductionSeamTests(unittest.TestCase):
         source.write_bytes(b"x" * 200_000)
         install_workflow.download(source.as_uri(), self.base / "copy")
         self.assertEqual((self.base / "copy").read_bytes(), source.read_bytes())
+
+    def test_the_image_verifier_runs_cosign_verify_with_the_locked_identity(self):
+        cosign = self.base / "cosign"
+        record = self.base / "record"
+        cosign.write_text(
+            f'#!/bin/sh\necho "$HOME $*" > "{record}"\nexit "$STATUS"\n', encoding="utf-8"
+        )
+        cosign.chmod(0o755)
+        environment = {"HOME": str(self.base), "STATUS": "0"}
+        signer, image = install_workflow.SIGNER, f"ghcr.io/o/r@sha256:{'0' * 64}"
+        install_workflow.verify_signature(cosign, image, signer, environment)
+        self.assertEqual(
+            record.read_text(encoding="utf-8").strip(),
+            f"{self.base} verify --certificate-identity {signer['identity']} "
+            f"--certificate-oidc-issuer {signer['issuer']} {image}",
+        )
+        with self.assertRaisesRegex(install_workflow.Refused, "signature verification failed"):
+            install_workflow.verify_signature(cosign, image, signer, environment | {"STATUS": "1"})
+
+    def test_the_registry_fetch_takes_an_anonymous_token_when_challenged(self):
+        challenge = 'Bearer realm="https://ghcr.io/token",service="ghcr.io"'
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request)
+            if len(requests) == 1:
+                headers = {"WWW-Authenticate": challenge}
+                raise urllib.error.HTTPError(request.full_url, 401, "no", headers, None)
+            return io.BytesIO(b'{"token": "anonymous"}' if len(requests) == 2 else b"index")
+
+        with mock.patch("urllib.request.urlopen", urlopen):
+            data = install_workflow.image_manifest("ghcr.io/o/r", "sha256:abc")
+        self.assertEqual(data, b"index")
+        self.assertEqual(
+            [request.full_url for request in requests],
+            [
+                "https://ghcr.io/v2/o/r/manifests/sha256:abc",
+                "https://ghcr.io/token?scope=repository%3Ao%2Fr%3Apull&service=ghcr.io",
+                "https://ghcr.io/v2/o/r/manifests/sha256:abc",
+            ],
+        )
+        self.assertIsNone(requests[1].get_header("Authorization"))
+        self.assertEqual(requests[2].unredirected_hdrs["Authorization"], "Bearer anonymous")
+
+    def test_a_registry_challenge_without_https_is_refused(self):
+        with self.assertRaisesRegex(install_workflow.Refused, "no anonymous HTTPS token"):
+            install_workflow.registry_token('Bearer realm="http://ghcr.io/token"', "o/r")
 
     def test_the_verifier_runs_cosign_with_the_locked_identity_and_given_environment(self):
         cosign = self.base / "cosign"

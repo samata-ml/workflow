@@ -1,7 +1,8 @@
 # Workflow bundle release
 
 `.github/workflows/publish-workflow.yml` publishes the workflow bundle from one reviewed `main`
-commit as a GitHub release tagged `workflow-bundle-<first 12 hex of commit>`. Only the maintainer
+commit as a GitHub release tagged `workflow-bundle-<first 12 hex of commit>`, and the Dev Container
+base image of the same commit to `ghcr.io/samata-ml/workflow-devcontainer`. Only the maintainer
 dispatches it and approves it.
 
 ## Release assets
@@ -10,7 +11,7 @@ dispatches it and approves it.
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `workflow-bundle.tar.gz`               | Every `global-skills/<name>/` with a `SKILL.md`, the scout subagent, the installer and `bundle-manifest.json`. |
 | `workflow-bundle.tar.gz.sigstore.json` | The GitHub artifact attestation of the tarball, a Sigstore bundle.                                             |
-| `release-manifest.json`                | The repository, commit, tarball SHA-256, asset names and the signer identity and issuer.                       |
+| `release-manifest.json`                | The repository, commit, tarball SHA-256, asset names, signer identity and issuer, and the image pin.           |
 
 `templates/public-release/build_bundle.py` builds the tarball and `release-manifest.json`. Two
 builds of one commit are byte-identical. It runs `scan_root.py` over the bundle set and refuses to
@@ -31,6 +32,39 @@ the bundle is rewritten. Links inside the bundle, absolute URLs and text in code
 spans stay unchanged. A link to a path the commit lacks, to a directory, with a `?` query or out of
 the repository also stays unchanged, and the strict scan still fails the build on it. So does a
 link into an `archive` directory. The source checkout is never written.
+
+## Image
+
+The jobs `build-image-amd64` and `build-image-arm64` build `devcontainer/base/`, with its locked
+toolchain, on native `ubuntu-24.04` and `ubuntu-24.04-arm` runners. They can only read the
+repository. Each uploads one OCI-layout archive, built with `--provenance=false --sbom=false` so
+that it holds exactly one image manifest. The integrity evidence of the image is the cosign
+signature on the index digest.
+
+The `publish` job, after approval, then:
+
+1. refuses a commit that already has a release, so that no release tag moves;
+2. checks that each archive lists exactly one image manifest, of the expected platform
+   (`build_bundle.py check-image`);
+3. pushes each with `skopeo copy` under the tag `<first 12 hex of commit>-<arch>`;
+4. creates one OCI index tagged `<first 12 hex of commit>` from the two pushed digests;
+5. signs the index digest keylessly with the cosign pinned in the example lock;
+6. records `image` (`reference`, `digest`) in `release-manifest.json` (`build_bundle.py add-image`).
+
+`skopeo` comes from the runner image, and the job prints its version. The `ubuntu-24.04` image
+`20261129.29.1` lists Skopeo 1.13.3
+([runner image readme](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md),
+read 2026-12-28). A job without `skopeo` fails before it pushes anything.
+
+A job that fails after step 3 leaves untagged or tagged images but no release. Nothing pins them;
+dispatch again.
+
+### Image verification
+
+When a lock has `image`, `install_workflow.py verify` also checks, without credentials, that the
+registry serves an index with exactly the locked digest, that the index holds `linux/amd64` and
+`linux/arm64`, and that `cosign verify` accepts its signature for the lock's signer identity and
+issuer. `install` does not check the image; run `verify` after changing the pin.
 
 ## One-time environment setup
 
@@ -59,8 +93,11 @@ Without this environment GitHub creates an unprotected one on first use, so set 
 
 3. In **Actions > publish-workflow**, choose **Run workflow** on `main`.
 4. Check that the run's commit is the reviewed one, then approve the `release` environment.
-5. Confirm the anonymous download and attestation as below, and check that the tarball SHA-256
-   equals `bundle.sha256` in `release-manifest.json` and in your local build.
+5. After the first image release only, open the organisation's **Packages >
+   workflow-devcontainer > Package settings** and change the visibility to **Public**. GitHub
+   creates a new package as private, and adopters pull it anonymously.
+6. Confirm the anonymous download, attestation and image as below, and check that the tarball
+   SHA-256 equals `bundle.sha256` in `release-manifest.json` and in your local build.
 
 Never replace the assets of a published release. Publish a new commit instead.
 
@@ -86,6 +123,18 @@ HOME="$PWD/home" TUF_ROOT="$PWD/sigstore" cosign verify-blob-attestation \
 
 Expect the SHA-256 from the release manifest and `Verified OK` from cosign.
 
+In the same shell, check the image. Replace `<digest>` with `image.digest` from the release
+manifest.
+
+```bash
+HOME="$PWD/home" TUF_ROOT="$PWD/sigstore" cosign verify \
+    --certificate-identity https://github.com/samata-ml/workflow/.github/workflows/publish-workflow.yml@refs/heads/main \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    ghcr.io/samata-ml/workflow-devcontainer@<digest>
+```
+
+Expect exit status `0` and the verified claims naming `<digest>`.
+
 ### Basis for the cosign command
 
 Confirmed on 2026-12-23 against the cosign v3.1.7 command reference and source:
@@ -101,9 +150,68 @@ No cosign run against a real GitHub attestation has happened yet. GitHub's own o
 `gh attestation verify`. The first live release is therefore the first end-to-end proof; if cosign
 rejects the attestation then, do not adopt the release, and reopen the plan.
 
+## Disposable registry rehearsal
+
+This runs the image steps of the workflow against a local registry. It needs Docker with Buildx
+(Docker Desktop on macOS), network access to Docker Hub, `quay.io` and the Debian snapshot, and no
+sign-in. It publishes nothing. It cannot rehearse the keyless signature, which needs GitHub's OIDC
+token. Run every command from the repository root in one shell.
+
+```bash
+work=$(mktemp -d)
+registry=127.0.0.1:5001/workflow-devcontainer
+docker network create workflow-rehearsal
+docker run -d --name workflow-rehearsal-registry --network workflow-rehearsal -p 127.0.0.1:5001:5000 \
+    docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+docker buildx create --name workflow-rehearsal --driver docker-container
+```
+
+Build both platforms with the workflow's recipe. The platform that is not the host's is emulated
+and much slower.
+
+```bash
+docker buildx build --builder workflow-rehearsal --platform linux/amd64 --provenance=false --sbom=false \
+    --output type=oci,dest="$work/image-amd64.oci.tar" devcontainer/base
+docker buildx build --builder workflow-rehearsal --platform linux/arm64 --provenance=false --sbom=false \
+    --output type=oci,dest="$work/image-arm64.oci.tar" devcontainer/base
+python3 templates/public-release/build_bundle.py check-image --archive "$work/image-amd64.oci.tar" --platform linux/amd64
+python3 templates/public-release/build_bundle.py check-image --archive "$work/image-arm64.oci.tar" --platform linux/arm64
+```
+
+Both checks print nothing and exit `0`. Push each archive with `skopeo` 1.13.3, the runner's
+version, from its container image:
+
+```bash
+for arch in amd64 arm64; do
+    docker run --rm --network workflow-rehearsal -v "$work:/work" --entrypoint skopeo \
+        quay.io/skopeo/stable@sha256:4853591bd1d2a13c6fd1ede57fa234503d08a6f7a0e0f455dcffd5c920fc8fba \
+        copy --preserve-digests --dest-tls-verify=false --digestfile "/work/${arch}.digest" \
+        "oci-archive:/work/image-${arch}.oci.tar" \
+        "docker://workflow-rehearsal-registry:5000/workflow-devcontainer:rehearsal-${arch}"
+done
+docker buildx imagetools create --tag "${registry}:rehearsal" \
+    "${registry}@$(cat "$work/amd64.digest")" "${registry}@$(cat "$work/arm64.digest")"
+docker buildx imagetools inspect "${registry}:rehearsal" --format '{{.Manifest.Digest}}'
+docker buildx imagetools inspect --raw "${registry}:rehearsal"
+```
+
+The first `inspect` prints the index digest, `sha256:` and 64 hex characters. The second prints an
+`application/vnd.oci.image.index.v1+json` index with exactly a `linux/amd64` and a `linux/arm64`
+manifest, whose digests are those in the two `.digest` files. Record the commands, the commit and
+the index digest. It is a fixture value, never a release pin. Then clean up:
+
+```bash
+docker rm -f workflow-rehearsal-registry
+docker network rm workflow-rehearsal
+docker buildx rm workflow-rehearsal
+rm -r "$work"
+```
+
 ## Fixtures and the first live release
 
 The tests in `templates/public-release/` and `templates/github/` use temporary repositories and
 read the workflow file. They publish nothing, contact no host and do not exercise GitHub's
 environment protection, attestation or release APIs. The first live publication, and its evidence,
-belong to the V1 cut (`specification/plans/v1-sibling-cuts.md`, phase 1).
+belong to the V1 cut (`specification/plans/v1-sibling-cuts.md`, phase 1). The image fixtures
+likewise use a fake registry and verifier, so the first live release is also the first proof of
+the push to GHCR, the keyless signature, `cosign verify` on it and the anonymous pull.

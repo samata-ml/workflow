@@ -40,5 +40,9 @@
 		"review-codebase",
 		"verify-implementation",
 		"verify-plan"
-	]
+	],
+	"image": {
+		"reference": "ghcr.io/samata-ml/workflow-devcontainer",
+		"digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	}
 }

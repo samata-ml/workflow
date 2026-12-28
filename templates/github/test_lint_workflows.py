@@ -292,6 +292,13 @@ class ReleaseEnvironmentTest(unittest.TestCase):
             with self.subTest(trigger=trigger):
                 self.assertWriteRejected(self.release("on:\n  workflow_dispatch:\n", trigger))
 
+    def test_packages_write_passes_only_in_the_release_job(self) -> None:
+        added = "      attestations: write\n      packages: write\n"
+        release = self.release("      attestations: write\n", added)
+        self.assertEqual(lint_workflows.lint_text(release), [])
+        other = OTHER_JOB.replace("contents: write", "packages: write")
+        self.assertWriteRejected(release + other)
+
     def test_other_write_permissions_fail_in_the_release_job(self) -> None:
         self.assertWriteRejected(self.release("contents: write", "actions: write"))
 
