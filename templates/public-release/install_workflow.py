@@ -75,13 +75,14 @@ PROFILE_SETTINGS = {
     "syncClaudeAiPlugins": False,
     "syncClaudeAiSkills": False,
 }
-# The profile's Codex feature switches for account apps and remote-catalog plugins, written to
-# the profile's config.toml. Reproduced in docs/consumer-adoption.md.
-CODEX_FEATURES = {"apps": False, "remote_plugin": False}
+# The profile's Codex feature switches for account apps and plugins, written to the profile's
+# config.toml. "plugins" stops cached account plugins loading, which "remote_plugin" alone does
+# not (round 4, E5). Reproduced in docs/consumer-adoption.md.
+CODEX_FEATURES = {"apps": False, "plugins": False, "remote_plugin": False}
 CODEX_CONFIG = "[features]\n" + "".join(f"{key} = false\n" for key in CODEX_FEATURES)
 # Feature keys that turn those switches back on wherever they are set: "connectors" is a legacy
 # alias of "apps" that wins over it (codex-cli 0.180.0).
-CODEX_GUARDED_FEATURES = ("apps", "remote_plugin", "connectors")
+CODEX_GUARDED_FEATURES = ("apps", "connectors", "plugins", "remote_plugin")
 FEATURES_TIMEOUT = 30
 BUILT_IN_NOTE = (
     "note: Claude Code built-in mods (for example easel) stay enabled; disable them in /plugin "
@@ -736,7 +737,7 @@ def codex_project_findings(top: Path, current: Path) -> list[tuple[Path, str]]:
 
 
 def codex_effective_findings(binary: str, environment: dict) -> list[tuple[Path, str]]:
-    """Ask Codex which apps and remote_plugin values it resolves from every layer it reads."""
+    """Ask Codex which CODEX_FEATURES values it resolves from every layer it reads."""
     command = [binary, "features", "list"]
     shown = " ".join(command)
     try:

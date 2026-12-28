@@ -46,7 +46,7 @@ if sys.argv[1:] == ["features", "list"]:
         with open(log, "a") as stream:
             stream.write(json.dumps([os.getcwd(), os.environ.get("CODEX_HOME")]) + "\\n")
     time.sleep(float(os.environ.get("FAKE_FEATURES_SLEEP", "0")))
-    default = "apps stable false\\nremote_plugin stable false\\nplugins stable true"
+    default = "apps stable false\\nplugins stable false\\nremote_plugin stable false"
     print(os.environ.get("FAKE_FEATURES", default))
     sys.exit(int(os.environ.get("FAKE_FEATURES_EXIT", "0")))
 print("STARTED", json.dumps([os.environ.get(k) for k in {VARIABLES!r}]))
@@ -369,7 +369,8 @@ class InstallTests(AdopterCase):
             },
         )
         self.assertEqual(
-            config.read_text(encoding="utf-8"), "[features]\napps = false\nremote_plugin = false\n"
+            config.read_text(encoding="utf-8"),
+            "[features]\napps = false\nplugins = false\nremote_plugin = false\n",
         )
         for name in (".claude", ".codex"):
             directory = self.profile / name
@@ -844,10 +845,18 @@ class SkillDirectoryTests(AdopterCase):
             ("malformed", "[features\n"),
             ("no features", "[tui]\nx = 1\n"),
             ("features not a table", "features = 1\n"),
-            ("apps on", "[features]\napps = true\nremote_plugin = false\n"),
-            ("plugins on", "[features]\napps = false\nremote_plugin = true\n"),
-            ("apps missing", "[features]\nremote_plugin = false\n"),
-            ("text, not a boolean", '[features]\napps = "false"\nremote_plugin = false\n'),
+            ("apps on", "[features]\napps = true\nplugins = false\nremote_plugin = false\n"),
+            ("plugins on", "[features]\napps = false\nplugins = true\nremote_plugin = false\n"),
+            (
+                "remote_plugin on",
+                "[features]\napps = false\nplugins = false\nremote_plugin = true\n",
+            ),
+            ("apps missing", "[features]\nplugins = false\nremote_plugin = false\n"),
+            ("plugins missing", "[features]\napps = false\nremote_plugin = false\n"),
+            (
+                "text, not a boolean",
+                '[features]\napps = false\nplugins = "false"\nremote_plugin = false\n',
+            ),
             ("connectors alias", installed + "connectors = true\n"),
         ):
             with self.subTest(label):
@@ -883,7 +892,8 @@ class SkillDirectoryTests(AdopterCase):
             config = where / ".codex" / "config.toml"
             for label, text in (
                 ("apps on", "[features]\napps = true\n"),
-                ("plugins on", "[features]\nremote_plugin = true\n"),
+                ("plugins on", "[features]\nplugins = true\n"),
+                ("remote_plugin on", "[features]\nremote_plugin = true\n"),
                 ("connectors alias", "[features]\napps = false\nconnectors = true\n"),
                 ("malformed", "[features\n"),
                 ("features not a table", "features = 1\n"),
@@ -894,7 +904,10 @@ class SkillDirectoryTests(AdopterCase):
                     self.assertRefuses(author, str(config))
                     claude = self.session(deep, "--role", "author", name="claude-code")
                     self.assertStarts(claude, "claude-code")
-            for text in ("[features]\napps = false\nremote_plugin = false\n", "[tui]\nx = 1\n"):
+            for text in (
+                "[features]\napps = false\nplugins = false\nremote_plugin = false\n",
+                "[tui]\nx = 1\n",
+            ):
                 write(where, ".codex/config.toml", text)
                 self.assertStarts(self.session(deep, "--role", "author", name="codex"), "codex")
             config.unlink()
@@ -917,8 +930,16 @@ class SkillDirectoryTests(AdopterCase):
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(calls, [[str(self.linked), f"{self.profile}/.codex"]] * 2)
         for label, variables in (
-            ("apps on", {"FAKE_FEATURES": "apps stable true\nremote_plugin stable false"}),
-            ("plugins on", {"FAKE_FEATURES": "apps stable false\nremote_plugin stable true"}),
+            ("apps on", {"FAKE_FEATURES": "apps s true\nplugins s false\nremote_plugin s false"}),
+            (
+                "plugins on",
+                {"FAKE_FEATURES": "apps s false\nplugins s true\nremote_plugin s false"},
+            ),
+            (
+                "remote_plugin on",
+                {"FAKE_FEATURES": "apps s false\nplugins s false\nremote_plugin s true"},
+            ),
+            ("plugins line missing", {"FAKE_FEATURES": "apps s false\nremote_plugin s false"}),
             ("a line missing", {"FAKE_FEATURES": "apps stable false"}),
             ("non-zero exit", {"FAKE_FEATURES_EXIT": "3"}),
         ):

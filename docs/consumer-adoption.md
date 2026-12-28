@@ -47,7 +47,7 @@ Links in installed skills that leave the bundle point at the reviewed commit on 
 
 `session --client claude-code|codex` starts the client with variables that point it into the clone-local profile, `.workflow/profile/`, so sign in once under that profile. Do not copy credentials into it. `--client` is required, and it names the client whatever its command is called, so a wrapped or bundled binary gets the right variables.
 
-**Codex client note.** Use a packaged Codex CLI, such as the Homebrew `codex` (`/opt/homebrew/bin/codex`, codex-cli 0.180.0, certified in round 4). The Codex binary bundled in the VS Code extension (0.180.0-alpha.5.1) cannot start a second isolated session: its `codex-package.json` names a `bin/codex-exec-server` that the extension does not ship, so the launch fails with `this CLI has no complete local package`. That is a limit of the extension's binary, not of the launcher.
+**Codex client note.** Use a packaged Codex CLI, such as the Homebrew `codex` (`/opt/homebrew/bin/codex`, codex-cli 0.180.0, the client used in rounds 4 and 5). The Codex binary bundled in the VS Code extension (0.180.0-alpha.5.1) cannot start a second isolated session: its `codex-package.json` names a `bin/codex-exec-server` that the extension does not ship, so the launch fails with `this CLI has no complete local package`. That is a limit of the extension's binary, not of the launcher.
 
 **Author sessions** run only on maintainer branches. They need the install to match the worktree's lock, so run `install` again after the lock changes.
 
@@ -104,10 +104,11 @@ Account content and account tools do not reach an isolated session, and reviewer
 ```toml
 [features]
 apps = false
+plugins = false
 remote_plugin = false
 ```
 
-`install` creates `.workflow/profile/.codex/config.toml` with exactly these lines when it is absent. `features.apps` enables app (connector) integrations and `features.remote_plugin` the remote plugin catalog ([configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference), `[features]`). Codex treats `features.connectors` as a legacy alias of `features.apps` that wins over it, so `connectors = true` turns apps back on even beside `apps = false`. Codex also layers each `.codex/config.toml` of a trusted project, from the repository root down to the working directory, over the profile.
+`install` creates `.workflow/profile/.codex/config.toml` with exactly these lines when it is absent. `features.apps` enables app (connector) integrations and `features.remote_plugin` the remote plugin catalog ([configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference), `[features]`). `features.plugins` turns plugins on as a whole: `codex features list` reports it as a stable feature, on by default, and the reference lists it only for managed `requirements.toml` files. Round 4 showed that `apps` and `remote_plugin` alone are not enough: cached account plugins still loaded, and the interactive client downloaded them into `plugins/cache/` during a session. [openai/codex#28443](https://github.com/openai/codex/issues/28443) reports `plugins = false` as the setting that stops cached plugins being offered. Codex treats `features.connectors` as a legacy alias of `features.apps` that wins over it, so `connectors = true` turns apps back on even beside `apps = false`. Codex also layers each `.codex/config.toml` of a trusted project, from the repository root down to the working directory, over the profile.
 
 Neither `install` nor `session` ever rewrites these files once they exist, because each client writes its own state into them. For a profile made by an earlier install, add the missing keys yourself (keep your other keys), or remove the file and run `install`. Neither ever deletes `<profile>/.codex/plugins/cache/` either: the [skill directory check](#skill-directory-check) refuses while it holds anything, and you remove it.
 
@@ -120,10 +121,10 @@ Claude Code reads the profile's skills from `.claude/skills/` and Codex from `.a
 - the client's skill directory holds anything but the links that `install` manages. A `synced/` or `.trash/` directory, a `.DS_Store` file, a link you added or a link pointing elsewhere each count;
 - for `claude-code`, `.workflow/profile/.claude/plugins/synced/` exists;
 - for `claude-code`, `.workflow/profile/.claude/settings.json` is missing, is not a JSON object or does not hold every key of [account isolation](#account-isolation) with exactly its value (other keys are fine);
-- for `codex`, `.workflow/profile/.codex/config.toml` is missing, is not valid TOML, or does not set `features.apps` and `features.remote_plugin` to `false`, or sets `features.connectors` to anything but `false`;
+- for `codex`, `.workflow/profile/.codex/config.toml` is missing, is not valid TOML, or does not set `features.apps`, `features.plugins` and `features.remote_plugin` to `false`, or sets `features.connectors` to anything but `false`;
 - for `codex`, `.workflow/profile/.codex/plugins/cache/` holds anything (each entry is named);
-- for `codex`, a project `.codex/config.toml` at the workspace root or in a directory between it and the current directory is not valid TOML or sets `features.apps`, `features.remote_plugin` or `features.connectors` to anything but `false`;
-- for `codex`, `<codex> features list`, run with the session's environment in the current directory, does not report `apps` and `remote_plugin` as `false`, or fails. This shows what Codex resolves from every layer it reads, including aliases and managed configuration.
+- for `codex`, a project `.codex/config.toml` at the workspace root or in a directory between it and the current directory is not valid TOML or sets `features.apps`, `features.connectors`, `features.plugins` or `features.remote_plugin` to anything but `false`;
+- for `codex`, `<codex> features list`, run with the session's environment in the current directory, does not report `apps`, `plugins` and `remote_plugin` as `false`, or fails. This shows what Codex resolves from every layer it reads, including aliases and managed configuration.
 
 Neither `install` nor `session` deletes anything a client or you wrote. Remove or move the named path and start again. Turning sync off can move skills synced earlier into a `.trash/` directory, which you remove the same way. For a `settings.json` or `config.toml` without the keys, add them as in [account isolation](#account-isolation), or remove the file and run `install`. The check runs at launch, so anything written during a session is reported at the next one.
 
@@ -182,7 +183,7 @@ The guard checks once, at launch, and protects only configuration loaded from th
 - directories above the primary checkout, and targets of unguarded symlinks of the trusted tree that lie outside the repository.
 - client configuration outside the workspace that the profile does not replace ([paths outside the profile](#paths-outside-the-profile)): each client's system-level managed settings and policies, skills that your organisation manages and delivers by another route than claude.ai sync, Claude Code's `~/.config/anthropic` sign-in profiles and your own credential variables, and your home's `CLAUDE.md` or `CLAUDE.local.md` when the clone lies under it. You or your administrator control these, and they never come from reviewed commits.
 - account features the profile cannot turn off: Claude Code's built-in mods such as `easel` (disable them in `/plugin`), claude.ai connectors that a cloud host delivers or that reach desktop-app sessions, and Codex plugin or app states that a workspace administrator manages.
-- your own client command line after `--`, such as `codex --enable apps`, `codex --enable connectors`, `codex -c features.remote_plugin=true`, `codex -p <name>`, `codex -C <dir>` or `claude --mcp-config <file>`, which can turn a switch back on or load other project files. Use the commands in [start a session](#start-a-session).
+- your own client command line after `--`, such as `codex --enable apps`, `codex --enable connectors`, `codex --enable plugins`, `codex -c features.remote_plugin=true`, `codex -p <name>`, `codex -C <dir>` or `claude --mcp-config <file>`, which can turn a switch back on or load other project files. Use the commands in [start a session](#start-a-session).
 
 Running any other script from an unreviewed branch is outside this trust model.
 
@@ -234,6 +235,15 @@ For both clients the control session in the ordinary profile saw its sentinel, n
 - `certify_sessions.py check --clone <clone> --client <client> --since <UTC time> --skills <locked skills> [--subagent codebase-scout]` reads every record of that client in the profile that started since then. A record fails on a missing skill listing, a skill whose name has a `:` (plugin or account skill), a Codex skill from `plugins/` or one that is neither locked nor a Codex system skill, a missing locked skill, a Codex app tool (`mcp__codex_apps__*`) or plugin install tool, a claude.ai connector (`mcp__claude_ai_*`, `claude.ai …`), the Artifact tool (`mcp__claude-artifacts__*`), any other MCP server except the built-in `easel` (reported as `info`), the text `zz-sentinel`, and, with `--subagent`, no recorded run of that subagent. Codex records also get the project configuration rule at their own working directory. It then runs the launch check's on-disk part for that client.
 
 Round 4 passes when the probe passes and, for Claude Code author, Claude Code reviewer, Codex author and Codex reviewer, each session starts through `session --client <client>` while the sentinels are present, replies, and `check` passes for it (Claude Code with `--subagent codebase-scout`, after a prompt that runs that subagent on a one-file read).
+
+Run on 2026-12-28 with an adopter clone built from `56b7e62`:
+
+| Client      | Version           | Result                                                                                                                                                                                                                                                                                         |
+| ----------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | 2.1.358           | PASS as author and reviewer: no connector, Artifact tool, account skill or sentinel in either transcript; the `codebase-scout` run was recorded; only the built-in `easel` was reported.                                                                                                       |
+| Codex       | 0.180.0, Homebrew | FAIL: in the probe, run C (switches on, cache filled) offered the 19 cached plugin skills but no app tool. The author session's own record passed, but during it the client filled `plugins/cache/`, so the launch check refused the reviewer session and the author session's `check` failed. |
+
+**Round 5**, for Codex only, on the `features.plugins` switch. Claude Code's launch is unchanged from round 4, so it stands. In a fresh adopter clone built from the branch head: the probe; the sentinels added; a Codex author session, then a Codex reviewer session, each followed after it ends by `check --client codex` since its start; the sentinels removed. Round 5 passes when the probe passes and both sessions start, reply and pass `check`. The reviewer session can only start if the author session left `plugins/cache/` empty, so a pass also shows that the interactive client no longer fills the cache.
 
 ## 2. `package.json` scripts and test baseline
 

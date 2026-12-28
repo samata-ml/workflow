@@ -65,6 +65,7 @@ A signed-in Codex offers skills from the account's plugins and the account's app
 ```toml
 [features]
 apps = false
+plugins = false
 remote_plugin = false
 ```
 

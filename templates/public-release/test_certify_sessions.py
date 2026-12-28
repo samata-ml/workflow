@@ -408,14 +408,15 @@ FAKE_CODEX = textwrap.dedent(
         sys.exit(0)
     mode = os.environ["FAKE_MODE"]
     config = (home / "config.toml").read_text() if (home / "config.toml").exists() else ""
-    switched = "apps = false" in config and "remote_plugin = false" in config
+    switched = all(key + " = false" in config for key in ("apps", "plugins", "remote_plugin"))
+    cached = (home / "plugins/cache").is_dir() and any((home / "plugins/cache").iterdir())
     count_file = home / "fake-control-runs"
     controls = int(count_file.read_text()) if count_file.exists() else 0
     if not switched:
         controls += 1
         count_file.write_text(str(controls))
     offer = mode in ("always",) or (not switched and (
-        mode in ("honour", "apps-only", "empty-cache") or (mode == "second" and controls >= 2)))
+        mode in ("honour", "cached", "apps-only", "empty-cache") or (mode == "second" and controls >= 2)))
     skills = ["- `r0` = `{{}}/skills/.system`".format(home), "- imagegen: (file: r0/imagegen/SKILL.md)"]
     tools = {{}}
     if offer:
@@ -424,6 +425,9 @@ FAKE_CODEX = textwrap.dedent(
         if mode != "apps-only":
             skills.append("- google-drive:google-docs: (file: {{}}/plugins/cache/x/SKILL.md)".format(home))
         tools["mcp__codex_apps__google_drive"] = ""
+    elif mode == "cached" and cached:
+        # Round 4 (E5): the switches remove app tools, but cached plugins still load.
+        skills.append("- google-drive:google-docs: (file: {{}}/plugins/cache/x/SKILL.md)".format(home))
     text = "<skills_instructions>\\n" + "\\n".join(skills) + "\\n</skills_instructions>"
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
     entries = [
@@ -482,6 +486,22 @@ class ProbeTests(Captured):
         self.assertRegex(out, r"(?m)^PASS control B1 ")
         self.assertRegex(out, r"(?m)^FAIL run C ")
         self.assertEqual(self.calls()[-1][0], "logout")
+
+    def test_cached_plugins_that_still_load_fail_run_c_only(self):
+        code, out = self.probe("cached")
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^PASS run A ")
+        self.assertRegex(out, r"(?m)^PASS control B1 ")
+        self.assertRegex(out, r"(?m)^FAIL run C .*plugin skill google-drive:google-docs")
+        self.assertNotRegex(out, r"(?m)^FAIL run C .*app tool")
+        self.assertEqual(self.calls()[-1][0], "logout")
+
+    def test_a_profile_without_the_plugins_switch_is_not_switched(self):
+        config = install_workflow.CODEX_CONFIG
+        self.assertIn("plugins = false\n", config)
+        self.assertEqual(
+            config, "[features]\napps = false\nplugins = false\nremote_plugin = false\n"
+        )
 
     def test_an_inconclusive_control_fails_and_skips_run_c(self):
         for mode, missing in (
