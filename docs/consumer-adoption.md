@@ -47,7 +47,7 @@ Links in installed skills that leave the bundle point at the reviewed commit on 
 
 `session --client claude-code|codex` starts the client with variables that point it into the clone-local profile, `.workflow/profile/`, so sign in once under that profile. Do not copy credentials into it. `--client` is required, and it names the client whatever its command is called, so a wrapped or bundled binary gets the right variables.
 
-**Codex client note.** Use a packaged Codex CLI, such as the Homebrew `codex` (`/opt/homebrew/bin/codex`, codex-cli 0.180.0, the client used in rounds 4 and 5). The Codex binary bundled in the VS Code extension (0.180.0-alpha.5.1) cannot start a second isolated session: its `codex-package.json` names a `bin/codex-exec-server` that the extension does not ship, so the launch fails with `this CLI has no complete local package`. That is a limit of the extension's binary, not of the launcher.
+**Codex client note.** Use a packaged Codex CLI, such as the Homebrew `codex` (`/opt/homebrew/bin/codex`, codex-cli 0.180.0, the client used in rounds 4 and 5 and certified in [round 5](#client-certification)). The Codex binary bundled in the VS Code extension (0.180.0-alpha.5.1) cannot start a second isolated session: its `codex-package.json` names a `bin/codex-exec-server` that the extension does not ship, so the launch fails with `this CLI has no complete local package`. That is a limit of the extension's binary, not of the launcher.
 
 **Author sessions** run only on maintainer branches. They need the install to match the worktree's lock, so run `install` again after the lock changes.
 
@@ -244,6 +244,14 @@ Run on 2026-12-28 with an adopter clone built from `56b7e62`:
 | Codex       | 0.180.0, Homebrew | FAIL: in the probe, run C (switches on, cache filled) offered the 19 cached plugin skills but no app tool. The author session's own record passed, but during it the client filled `plugins/cache/`, so the launch check refused the reviewer session and the author session's `check` failed. |
 
 **Round 5**, for Codex only, on the `features.plugins` switch. Claude Code's launch is unchanged from round 4, so it stands. In a fresh adopter clone built from the branch head: the probe; the sentinels added; a Codex author session, then a Codex reviewer session, each followed after it ends by `check --client codex` since its start; the sentinels removed. Round 5 passes when the probe passes and both sessions start, reply and pass `check`. The reviewer session can only start if the author session left `plugins/cache/` empty, so a pass also shows that the interactive client no longer fills the cache.
+
+Run by the maintainer on 2026-12-28 with an adopter clone built from `2970e3e`:
+
+| Client | Version           | Result                                                                                                                                                                                                                                                                             |
+| ------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex  | 0.180.0, Homebrew | PASS as author and reviewer. In the probe, runs A and C offered no plugin skill or app tool, and control B3, with a filled cache, offered 19 plugin skills and 11 app tools. Each session replied and passed `check`, including its launch check, and left `plugins/cache/` empty. |
+
+With Claude Code's round 4 pass and this one, Claude Code 2.1.358 and Codex 0.180.0 (Homebrew CLI) are certified as author and reviewer. Antigravity is unsupported.
 
 ## 2. `package.json` scripts and test baseline
 
