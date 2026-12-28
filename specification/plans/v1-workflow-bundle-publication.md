@@ -1,6 +1,6 @@
 # V1 workflow bundle and container publication handoff
 
-**Status:** ready | **Updated:** 2026-12-28T20:40:43Z
+**Status:** ready | **Updated:** 2026-12-28T21:11:22Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-28T20:40:43Z | **Verification:** approved
 **Verified hash:** sha256:ab7eb9a60e87916251015cb0b47a5bf59a5b81135ffee867eaa7cd664f312d13
@@ -303,5 +303,5 @@ Round 5 (E5) certifies Codex on the E5 revision. Claude Code's launch behaviour 
 
 ## Review fixes
 
-- [ ] **R1** `specification/README.md` `main-conflict` — Resolve the conflict with main in specification/README.md, after T2 is complete and before T3, as fixed in Bringing `main` in before T3: keep `main`'s two Dev Container paragraphs and this branch's Published artefacts and adoption section. Test: while the merge is pending, both sides' text is present and `bun run plans:check` passes; on the committed merge (Order of the merge), `bun run plans:task --verify R1` passes; after the land, `git merge-base --is-ancestor main plan/v1-workflow-bundle-publication` succeeds.
-- [ ] **R2** `specification/plans/v1-workflow-bundle-publication.md` `main-conflict` — Resolve the conflict with main in specification/plans/v1-workflow-bundle-publication.md in the same merge as R1: keep this branch's text and retarget every relative link to `dev-container-migration.md` to `archive/dev-container-migration.md`. Test: in the merge commit the plan equals this branch's version except for those link targets, `bun run plans:check` passes and the plan's Verified hash is unchanged; on the committed merge, after R1 is complete, `bun run plans:task --verify R2` passes.
+- [x] **R1** `specification/README.md` `main-conflict` — Resolve the conflict with main in specification/README.md, after T2 is complete and before T3, as fixed in Bringing `main` in before T3: keep `main`'s two Dev Container paragraphs and this branch's Published artefacts and adoption section. Test: while the merge is pending, both sides' text is present and `bun run plans:check` passes; on the committed merge (Order of the merge), `bun run plans:task --verify R1` passes; after the land, `git merge-base --is-ancestor main plan/v1-workflow-bundle-publication` succeeds.
+- [x] **R2** `specification/plans/v1-workflow-bundle-publication.md` `main-conflict` — Resolve the conflict with main in specification/plans/v1-workflow-bundle-publication.md in the same merge as R1: keep this branch's text and retarget every relative link to `dev-container-migration.md` to `archive/dev-container-migration.md`. Test: in the merge commit the plan equals this branch's version except for those link targets, `bun run plans:check` passes and the plan's Verified hash is unchanged; on the committed merge, after R1 is complete, `bun run plans:task --verify R2` passes.
