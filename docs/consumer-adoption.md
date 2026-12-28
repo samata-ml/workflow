@@ -99,6 +99,7 @@ Each client still reads some user-level or system-level paths that the profile d
 
 - Moved into the profile by `CLAUDE_CONFIG_DIR`, so their real-home copies are not read: user settings and their hooks, plugins and session history ([environment variables](https://code.claude.com/docs/en/env-vars): "All settings, session history, and plugins are stored under this path"), the `.claude.json` file that holds user-scope MCP servers ([the `.claude` directory](https://code.claude.com/docs/en/claude-directory)), your user `CLAUDE.md` and `rules/` ([memory](https://code.claude.com/docs/en/memory)) and credentials, whose keychain entry is keyed to the configuration directory ([authentication](https://code.claude.com/docs/en/authentication)). To check it, confirm that the profile holds its own `.claude.json`, separate from the one in your home.
 - Not documented either way: `~/.claude/skills`, `~/.claude/agents`, `~/.claude/commands` and `~/.agents/skills`. [Client certification](#client-certification) checks them with a uniquely named sentinel skill, agent and command at those places, none of which may appear in the session. A Claude Code 2.1.357 session with the real `HOME` and `CLAUDE_CONFIG_DIR` set loaded the profile's `create-plan` while `~/.claude/skills` linked to another copy of it.
+- Not turned off: the MCP connectors of the signed-in claude.ai account. An isolated session offers them as tools, so it can reach whatever services you have connected to that account. The sync settings cover skills and plugins only, and the launch checks and certification do not cover connectors.
 - Read from outside your home, or only written: managed settings, `managed-mcp.json` and the managed instruction file in `/Library/Application Support/ClaudeCode/` on macOS or the platform's system directory ([managed settings](https://code.claude.com/docs/en/managed-settings)), `~/.config/anthropic` sign-in profiles and your own credential variables such as `ANTHROPIC_API_KEY` ([authentication](https://code.claude.com/docs/en/authentication)), and `~/.claude/child-logs/`, which is written there and never loaded as configuration ([the `.claude` directory](https://code.claude.com/docs/en/claude-directory)).
 - From your account: skills and plugins synced from claude.ai into `skills/synced/` and `plugins/synced/`. [Account sync](#account-sync) turns this off and the [skill directory check](#skill-directory-check) checks it at every launch. An administrator's managed `syncClaudeAiSkills: true` does not override the profile's `false` ([settings](https://code.claude.com/docs/en/settings)).
 - Above the working directory: `CLAUDE.md` and `CLAUDE.local.md` in every ancestor directory ([memory](https://code.claude.com/docs/en/memory)). When the clone lies under your home, the home's own `CLAUDE.md` loads; `/memory` shows it.
@@ -108,6 +109,7 @@ Each client still reads some user-level or system-level paths that the profile d
 - Moved into the profile: `config.toml` with its `[mcp_servers]` and profiles, `auth.json`, the global `AGENTS.md` and `AGENTS.override.md`, history and logs live under `CODEX_HOME` ([advanced configuration](https://learn.chatgpt.com/docs/config-file/config-advanced), [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [authentication](https://learn.chatgpt.com/docs/auth)), and the user skill directory `$HOME/.agents/skills` ([skills](https://learn.chatgpt.com/docs/build-skills)) lies in the profile because `HOME` is replaced. Nothing under your real home is read by path.
 - Read from outside your home: `/etc/codex/requirements.toml`, `/etc/codex/managed_config.toml`, `/etc/codex/skills`, the macOS managed preference domain `com.openai.codex` and cloud-managed requirements ([managed configuration](https://learn.chatgpt.com/docs/enterprise/managed-configuration), [skills](https://learn.chatgpt.com/docs/build-skills)).
 - Keep the default `file` credential store. A `cli_auth_credentials_store` of `keyring` or `auto` is not certified, because how its keychain lookup behaves under a replaced `HOME` is undocumented.
+- Not turned off: plugins of the signed-in OpenAI account. Codex installs them under `<profile>/.codex/plugins/cache/`, offers their skills to the model and offers the account's apps as tools. The skill directory check does not cover them. See [round 3](#client-certification).
 
 ### Reviewer guard
 
@@ -178,10 +180,16 @@ Sign-in, a reply, the four real-home sentinels (skill, agent, command and user `
 - for Claude Code, `/skills` shows no `claude.ai sync` group, and a prompt to start the `codebase-scout` subagent on a one-file read runs it, with that subagent type recorded in the transcript under `.workflow/profile/.claude/projects/`;
 - for Codex, `/skills` lists the lifecycle skills and no account skill.
 
-| Client      | Version      | Result  |
-| ----------- | ------------ | ------- |
-| Claude Code | Not recorded | Pending |
-| Codex       | Not recorded | Pending |
+Run on 2026-12-27 and 2026-12-28 with an adopter clone built from `480ef66`:
+
+| Client      | Version           | Result                                                                                                     |
+| ----------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| Claude Code | 2.1.358           | PASS as author and reviewer.                                                                               |
+| Codex       | 0.180.0, Homebrew | Not certified: the sessions offered skills from plugins of the signed-in account. The other checks passed. |
+
+For both clients the control session in the ordinary profile saw its sentinel, no isolated session saw one, and the file system check passed after each isolated session. The maintainer saw no account skill in Codex's `/skills`, but the records of both isolated Codex sessions list 19 skills from account plugins (such as `google-drive:google-docs`) among those offered to the model.
+
+The Codex binary bundled in the VS Code extension (0.180.0-alpha.5.1) could not start the reviewer session (`this CLI has no complete local package`), so only the Homebrew run counts for Codex.
 
 ## 2. `package.json` scripts and test baseline
 
