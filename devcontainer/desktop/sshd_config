@@ -1,0 +1,29 @@
+# Complete server configuration; the distribution's sshd_config is not read.
+# The entrypoint adds ListenAddress with the container's bridge address.
+Port 2222
+AddressFamily inet
+HostKey /etc/ssh/hostkeys/ssh_host_ed25519_key
+PidFile none
+
+AllowUsers vscode
+PermitRootLogin no
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthorizedKeysFile /run/workflow-desktop/authorized_keys
+StrictModes yes
+UsePAM no
+# Every client on this machine arrives from the bridge gateway, so a per-source penalty would
+# lock out the owner after a few failed or aborted connections.
+PerSourcePenalties no
+
+DisableForwarding yes
+AllowAgentForwarding no
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitUserEnvironment no
+
+Subsystem sftp internal-sftp

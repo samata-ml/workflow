@@ -1,0 +1,67 @@
+# Started by scripts/dev/unattended, which supplies every variable. The workload is not a
+# service: the launcher starts it in the guard's network namespace once both are healthy.
+services:
+  proxy:
+    image: ${IMAGE:?}
+    container_name: ${RUN_ID:?}-proxy
+    pull_policy: never
+    stop_grace_period: 1s
+    user: vscode
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    command:
+      - python3
+      - -I
+      - /usr/local/lib/workflow-unattended/proxy.py
+      - --config
+      - /usr/local/lib/workflow-unattended/config.json
+      - --listen
+      - ${PROXY_ADDRESS:?}
+    networks:
+      egress: {}
+      internal:
+        ipv4_address: ${PROXY_ADDRESS:?}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/${PROXY_ADDRESS:?}/${PROXY_PORT:?}"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+  guard:
+    image: ${IMAGE:?}
+    container_name: ${RUN_ID:?}-guard
+    pull_policy: never
+    stop_grace_period: 1s
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETGID, SETPCAP, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/run/workflow-guard", "/tmp"]
+    entrypoint: ["/usr/local/sbin/workflow-guard"]
+    environment:
+      PROXY_ADDRESS: ${PROXY_ADDRESS:?}
+      PROXY_PORT: ${PROXY_PORT:?}
+    networks:
+      internal:
+        ipv4_address: ${GUARD_ADDRESS:?}
+    healthcheck:
+      # Ready only once the rules are loaded and the process holds no capability at all.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          test -f /run/workflow-guard/ready
+          && grep -Eq '^CapEff:[[:space:]]+0+$$' /proc/1/status
+          && grep -Eq '^CapBnd:[[:space:]]+0+$$' /proc/1/status
+      interval: 1s
+      timeout: 5s
+      retries: 30
+networks:
+  internal:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${SUBNET:?}
+  egress: {}

@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!.dockerignore
+!config.json
+!guard.sh
+!proxy.py
+!probe.py
+!stage.sh

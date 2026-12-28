@@ -38,7 +38,7 @@
 
 ## Required reading
 
-- V1 release order and [Dev Container migration](dev-container-migration.md) for the independent starter.
+- V1 release order and [Dev Container migration](archive/dev-container-migration.md) for the independent starter.
 - The governance seed's `docs/CONSUMING.md` and `docs/REQUIREMENTS.md`, plus [consumer adoption](../../docs/consumer-adoption.md) and [shared script standards](../../docs/script-standards.md).
 
 ## Codebase context

@@ -8,6 +8,10 @@ The shared community files (contribution, security and conduct guidance, fork te
 
 Pull request and merge-evidence rules are in the [pull requests and merge evidence](../docs/WORKFLOW.md#pull-requests-and-merge-evidence) section of the workflow guide.
 
+The [Dev Container guide](../docs/dev-containers.md) is the contributor entry point: a standalone clone opened in the container verifies with `bun run verify`. Existing plans keep the current lifecycle (linked worktrees, the plan gates and the isolated session profile).
+
+The [legacy setup retirement procedure](../docs/devcontainer-retirement.md) covers removing the manual host setup from the contributor lane. It names the evidence that protects existing plans during the public cut: a private ledger with no hold, protected citations that still resolve, and verification of both the contributor lane and the pinned private lane before and after a rollback.
+
 ## Published artefacts and adoption
 
 The published bundle, its release manifest and the pins an adopter records are described in [workflow bundle release](../docs/workflow-release.md). An adopting repository installs a reviewed revision into its own clone with the [clone-local workflow install](../docs/consumer-adoption.md#clone-local-workflow-install).
