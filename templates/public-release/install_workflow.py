@@ -4,8 +4,11 @@
 Adopters copy this file to `scripts/dev/install-workflow.py`. `install` also copies it from
 the verified bundle to `.workflow/bin/`, the only copy that starts reviewer sessions.
 Exit 0 on success, 1 when verification or a guard refuses, and 2 on a usage or lock-format
-error. It needs only the Python standard library and Git.
+error. It needs only the Python standard library (3.9 or later; Codex sessions need 3.11 or
+later for tomllib) and Git.
 """
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -46,12 +49,15 @@ CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT, COSIGN_TIMEOUT = 30, 300, 120
 # "{profile}" is the clone-local .workflow/profile/ and None keeps the inherited value. Claude
 # Code keeps the real HOME, through which it finds its macOS keychain sign-in. Codex reads user
 # skills from $HOME/.agents/skills, so it gets the profile as HOME. Both configuration variables
-# are always set here, so the operator's own values never reach a client.
+# are always set here, so the operator's own values never reach a client. The last two turn
+# off claude.ai connectors and the Artifact tool in Claude Code; Codex ignores them.
 CLIENT_ENVIRONMENTS = {
     client: {
         "HOME": home,
         "CLAUDE_CONFIG_DIR": "{profile}/.claude",
         "CODEX_HOME": "{profile}/.codex",
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+        "CLAUDE_CODE_DISABLE_ARTIFACT": "1",
     }
     for client, home in (("claude-code", None), ("codex", "{profile}"))
 }
@@ -59,9 +65,28 @@ CLIENT_ENVIRONMENTS = {
 CLIENT_DIRECTORIES = (".claude", ".codex")
 # Each client's own skill directory in the profile.
 SKILL_DIRECTORIES = {"claude-code": ".claude/skills", "codex": ".agents/skills"}
-# Claude Code's documented opt-out from claude.ai account and organisation sync. It honours
-# these from the user settings file, which is the profile's, and not from a project's.
-SYNC_SETTINGS = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
+# The profile's Claude Code user settings: the documented opt-out from claude.ai account and
+# organisation sync (honoured from the user settings file, not from a project's), and the
+# documented switches for claude.ai connectors and the Artifact tool. Reproduced in
+# docs/consumer-adoption.md.
+PROFILE_SETTINGS = {
+    "disableClaudeAiConnectors": True,
+    "enableArtifact": False,
+    "syncClaudeAiPlugins": False,
+    "syncClaudeAiSkills": False,
+}
+# The profile's Codex feature switches for account apps and remote-catalog plugins, written to
+# the profile's config.toml. Reproduced in docs/consumer-adoption.md.
+CODEX_FEATURES = {"apps": False, "remote_plugin": False}
+CODEX_CONFIG = "[features]\n" + "".join(f"{key} = false\n" for key in CODEX_FEATURES)
+# Feature keys that turn those switches back on wherever they are set: "connectors" is a legacy
+# alias of "apps" that wins over it (codex-cli 0.180.0).
+CODEX_GUARDED_FEATURES = ("apps", "remote_plugin", "connectors")
+FEATURES_TIMEOUT = 30
+BUILT_IN_NOTE = (
+    "note: Claude Code built-in mods (for example easel) stay enabled; disable them in /plugin "
+    "inside this profile if a review must not use them"
+)
 # The reviewer guard's rules, reproduced in docs/consumer-adoption.md. A path is guarded when
 # any component begins with "." (G1), when its last component is one of the instruction file
 # names, ignoring case (G2), or when it is the lock or the installer copy (G3).
@@ -506,7 +531,8 @@ def install(clone: Clone, lock: dict, digest: str, files: dict) -> None:
         raise Refused(f"profile paths exist and are not real directories: {[str(own)]}")
     links = profile_links(clone, lock)
     settings = clone.profile / ".claude" / "settings.json"
-    for name in [*links, shared / "any", settings]:
+    codex_config = clone.profile / ".codex" / "config.toml"
+    for name in [*links, shared / "any", settings, codex_config]:
         clone.confine(name)
     conflicts = [str(name) for name in links if name.exists() and not name.is_symlink()]
     if conflicts:
@@ -545,8 +571,11 @@ def install(clone: Clone, lock: dict, digest: str, files: dict) -> None:
         # session refuses until whatever else there is has been removed.
         if name not in links and name.is_symlink() and name.readlink().is_relative_to(bundles):
             name.unlink()
+    # Each client writes its own state into these files, so an existing one is never rewritten.
     if not os.path.lexists(settings):
-        write_atomically(settings, (json.dumps(SYNC_SETTINGS) + "\n").encode("utf-8"), 0o644)
+        write_atomically(settings, (json.dumps(PROFILE_SETTINGS) + "\n").encode("utf-8"), 0o644)
+    if not os.path.lexists(codex_config):
+        write_atomically(codex_config, CODEX_CONFIG.encode("utf-8"), 0o644)
 
     launcher = clone.confine(clone.launcher)
     launcher.parent.mkdir(parents=True, exist_ok=True)
@@ -585,8 +614,11 @@ def check_state(clone: Clone, lock: dict, digest: str, advice: str) -> None:
 # Skill directory check
 
 
-def check_skill_directory(clone: Clone, client: str, lock: dict) -> None:
-    """Refuse when the client would load skills or plugins that install did not put there."""
+def check_skill_directory(clone: Clone, client: str, lock: dict, command=None) -> None:
+    """Refuse when the client would load skills, plugins or account tools install did not allow.
+
+    `command` is the client command; for Codex its first word answers `features list`.
+    """
     directory = clone.profile / SKILL_DIRECTORIES[client]
     installed = clone.workflow / "bundle" / lock["commit"] / "global-skills"
     managed = {name: installed / name for name in lock["skills"]}
@@ -609,14 +641,132 @@ def check_skill_directory(clone: Clone, client: str, lock: dict) -> None:
         except (OSError, ValueError):
             value = None
         if not isinstance(value, dict) or any(
-            value.get(key) is not expected for key, expected in SYNC_SETTINGS.items()
+            key not in value or value[key] is not expected
+            for key, expected in PROFILE_SETTINGS.items()
         ):
-            keys = json.dumps(SYNC_SETTINGS)[1:-1]
+            keys = json.dumps(PROFILE_SETTINGS)[1:-1]
             advice = f"add {keys} to its JSON object, or remove the file and run install"
-            found.append((settings, f"does not turn claude.ai sync off; {advice}"))
+            found.append((settings, f"does not turn claude.ai account features off; {advice}"))
+    else:
+        found += codex_profile_findings(clone)
+        found += codex_project_findings(clone.worktree, Path.cwd())
+        if command and not found:
+            found += codex_effective_findings(command[0], client_environment(client, clone.profile))
     if found:
         listing = "\n".join(f"  {path} {reason}" for path, reason in found)
         raise Refused(f"the {client} profile is not as installed:\n{listing}")
+
+
+def toml_features(path: Path) -> tuple[dict | None, str | None]:
+    """Return (the `features` table or {}, None), or (None, why it cannot be read)."""
+    try:
+        import tomllib
+    except ImportError:
+        return None, "cannot be read: Codex sessions need Python 3.11 or later"
+    try:
+        value = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        return None, f"is not valid TOML ({error})"
+    features = value.get("features", {})
+    if not isinstance(features, dict):
+        return None, "has a features value that is not a table"
+    return features, None
+
+
+def codex_profile_findings(clone: Clone) -> list[tuple[Path, str]]:
+    found = []
+    config = clone.profile / ".codex" / "config.toml"
+    lines = CODEX_CONFIG.strip().replace("\n", "; ")
+    if not config.is_file():
+        found.append((config, f"is missing; run install, or create it holding {lines}"))
+    else:
+        features, problem = toml_features(config)
+        if problem:
+            found.append((config, problem))
+        elif any(features.get(key) is not False for key in CODEX_FEATURES) or (
+            features.get("connectors", False) is not False
+        ):
+            found.append(
+                (
+                    config,
+                    f"does not turn Codex account apps and plugins off; it needs {lines}"
+                    " and no connectors other than false",
+                )
+            )
+    cache = clone.profile / ".codex" / "plugins" / "cache"
+    if cache.is_dir():
+        found += [
+            (entry, "is a cached account or catalog plugin; remove it")
+            for entry in sorted(cache.iterdir())
+        ]
+    return found
+
+
+def codex_project_findings(top: Path, current: Path) -> list[tuple[Path, str]]:
+    """Project `.codex/config.toml` files from `top` down to `current` that turn a switch on."""
+    top, current = top.resolve(), current.resolve()
+    if not current.is_relative_to(top):
+        current = top
+    directories = [
+        top,
+        *(
+            top / Path(*current.relative_to(top).parts[:n])
+            for n in range(1, len(current.relative_to(top).parts) + 1)
+        ),
+    ]
+    found = []
+    for directory in directories:
+        config = directory / ".codex" / "config.toml"
+        if not config.is_file():
+            continue
+        features, problem = toml_features(config)
+        if problem:
+            found.append((config, problem))
+            continue
+        on = [key for key in CODEX_GUARDED_FEATURES if features.get(key, False) is not False]
+        if on:
+            found.append(
+                (
+                    config,
+                    f"sets features {', '.join(on)} to something other than false,"
+                    " which overrides the profile",
+                )
+            )
+    return found
+
+
+def codex_effective_findings(binary: str, environment: dict) -> list[tuple[Path, str]]:
+    """Ask Codex which apps and remote_plugin values it resolves from every layer it reads."""
+    command = [binary, "features", "list"]
+    shown = " ".join(command)
+    try:
+        result = subprocess.run(
+            command, env=environment, capture_output=True, text=True, timeout=FEATURES_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return [(Path(binary), f"could not report its features ({shown}: {error})")]
+    if result.returncode:
+        return [
+            (Path(binary), f"could not report its features ({shown} exited {result.returncode})")
+        ]
+    values = {}
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) >= 2:
+            values[fields[0]] = fields[-1]
+    wrong = [
+        f"{key}={values.get(key, 'missing')}"
+        for key in CODEX_FEATURES
+        if values.get(key) != "false"
+    ]
+    if wrong:
+        return [
+            (
+                Path(binary),
+                f"resolves {', '.join(wrong)} ({shown}); every layer must keep them false",
+            )
+        ]
+    return []
 
 
 # Reviewer guard
@@ -673,8 +823,10 @@ def committed(root: Path, trusted: str, reviewed: str) -> list[tuple[str, str]]:
         reviewed,
     )
     parts = records(output)
+    if len(parts) % 2:
+        raise Refused("git diff-tree printed an unpaired record")
     found = []
-    for header, path in zip(parts[::2], parts[1::2], strict=True):
+    for header, path in zip(parts[::2], parts[1::2]):
         old, new = header.lstrip(":").split()[:2]
         if is_guarded(path) or old in SPECIAL or new in SPECIAL:
             found.append(
@@ -788,7 +940,9 @@ def start_session(clone: Clone, args, client: list[str], trusted: str, script: P
         clone.check_workflow_directory(trusted)
         lock = check_launcher(clone, script, trusted)
         guard(clone, trusted, reviewed)
-    check_skill_directory(clone, args.client, lock)
+    check_skill_directory(clone, args.client, lock, client)
+    if args.role == "reviewer" and args.client == "claude-code":
+        print(BUILT_IN_NOTE, file=sys.stderr)
     sys.stdout.flush()
     sys.stderr.flush()
     os.execvpe(client[0], client, client_environment(args.client, clone.profile))

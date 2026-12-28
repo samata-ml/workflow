@@ -54,13 +54,21 @@ How each client locates skills, through a home override or its own configuration
 - Claude Code: the real `HOME`, with `CLAUDE_CONFIG_DIR="$profile/.claude"`.
 - Codex: `HOME="$profile"`, with `CODEX_HOME="$profile/.codex"`.
 
-A Claude Code signed in with a claude.ai account syncs the account's skills and plugins into the profile at session start. Give a hub profile the two keys that turn this off, by adding them to the JSON object in `$profile/.claude/settings.json`:
+A Claude Code signed in with a claude.ai account syncs the account's skills and plugins into the profile at session start and offers the account's claude.ai connectors and the Artifact tool. Give a hub profile the four keys that turn these off, by adding them to the JSON object in `$profile/.claude/settings.json`:
 
 ```json
-{ "syncClaudeAiPlugins": false, "syncClaudeAiSkills": false }
+{ "disableClaudeAiConnectors": true, "enableArtifact": false, "syncClaudeAiPlugins": false, "syncClaudeAiSkills": false }
 ```
 
-In a hub profile `$profile/.claude/skills` is a link to `$profile/.agents/skills`, so skills synced by Claude Code also reach the directory that Codex reads. Remove any `skills/synced/` or `plugins/synced/` that an earlier session wrote. [Account sync](consumer-adoption.md#account-sync) has the sources.
+A signed-in Codex offers skills from the account's plugins and the account's apps. Add this table to `$profile/.codex/config.toml`, keep `features.connectors` unset or `false`, and remove any `$profile/.codex/plugins/cache/`:
+
+```toml
+[features]
+apps = false
+remote_plugin = false
+```
+
+In a hub profile `$profile/.claude/skills` is a link to `$profile/.agents/skills`, so skills synced by Claude Code also reach the directory that Codex reads. Remove any `skills/synced/` or `plugins/synced/` that an earlier session wrote. [Account sync](consumer-adoption.md#account-sync) and [account isolation](consumer-adoption.md#account-isolation) have the sources.
 
 ## After the clone-local install
 

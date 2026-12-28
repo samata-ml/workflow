@@ -27,12 +27,35 @@ ENVIRONMENT = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "PYTHONDONTWRITEBYTECODE": "1",
 }
-VARIABLES = ("HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "MARKER")
-CLIENT = [
-    sys.executable,
-    "-c",
-    f"import json, os; print('STARTED', json.dumps([os.environ.get(k) for k in {VARIABLES}]))",
-]
+VARIABLES = (
+    "HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "ENABLE_CLAUDEAI_MCP_SERVERS",
+    "CLAUDE_CODE_DISABLE_ARTIFACT",
+    "MARKER",
+)
+# A fake client. It answers `features list` as Codex 0.180.0 does (FAKE_FEATURES replaces the
+# answer, FAKE_FEATURES_EXIT its exit status, FAKE_FEATURES_SLEEP delays it and FAKE_FEATURES_LOG
+# records each call), and otherwise reports the variables it started with.
+FAKE_CLIENT = f"""#!{sys.executable}
+import json, os, sys, time
+if sys.argv[1:] == ["features", "list"]:
+    log = os.environ.get("FAKE_FEATURES_LOG")
+    if log:
+        with open(log, "a") as stream:
+            stream.write(json.dumps([os.getcwd(), os.environ.get("CODEX_HOME")]) + "\\n")
+    time.sleep(float(os.environ.get("FAKE_FEATURES_SLEEP", "0")))
+    default = "apps stable false\\nremote_plugin stable false\\nplugins stable true"
+    print(os.environ.get("FAKE_FEATURES", default))
+    sys.exit(int(os.environ.get("FAKE_FEATURES_EXIT", "0")))
+print("STARTED", json.dumps([os.environ.get(k) for k in {VARIABLES!r}]))
+"""
+_CLIENT_DIRECTORY = tempfile.TemporaryDirectory()
+CLIENT_SCRIPT = Path(_CLIENT_DIRECTORY.name) / "client"
+CLIENT_SCRIPT.write_text(FAKE_CLIENT, encoding="utf-8")
+CLIENT_SCRIPT.chmod(0o755)
+CLIENT = [str(CLIENT_SCRIPT)]
 # The user-level and system-level paths a client may read outside the profile.
 OUTSIDE_PROFILE = (
     ".claude.json",
@@ -58,6 +81,7 @@ OUTSIDE_PROFILE = (
     "com.openai.codex",
     "skills/synced/",
     "plugins/synced/",
+    "plugins/cache/",
 )
 COSIGN = b"#!/bin/sh\nexit 1\n"
 RELEASES = "https://github.com/samata-ml/workflow/releases/download/"
@@ -261,6 +285,8 @@ class AdopterCase(Releases):
                 home,
                 f"{self.profile}/.claude",
                 f"{self.profile}/.codex",
+                "false",
+                "1",
                 os.environ.get("MARKER"),
             ],
         )
@@ -327,11 +353,23 @@ class InstallTests(AdopterCase):
                 ".claude/agents/codebase-scout.md": bundle / "subagents/codebase-scout.md",
             },
         )
-        files = [p for p in self.profile.rglob("*") if p.is_file() and not p.is_symlink()]
-        self.assertEqual(files, [self.profile / ".claude/settings.json"])
+        files = sorted(p for p in self.profile.rglob("*") if p.is_file() and not p.is_symlink())
+        settings, config = (
+            self.profile / ".claude/settings.json",
+            self.profile / ".codex/config.toml",
+        )
+        self.assertEqual(files, [settings, config])
         self.assertEqual(
-            json.loads(files[0].read_bytes()),
-            {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False},
+            json.loads(settings.read_bytes()),
+            {
+                "disableClaudeAiConnectors": True,
+                "enableArtifact": False,
+                "syncClaudeAiPlugins": False,
+                "syncClaudeAiSkills": False,
+            },
+        )
+        self.assertEqual(
+            config.read_text(encoding="utf-8"), "[features]\napps = false\nremote_plugin = false\n"
         )
         for name in (".claude", ".codex"):
             directory = self.profile / name
@@ -483,8 +521,13 @@ class InstallTests(AdopterCase):
         # An existing settings file is the client's and the operator's to change.
         settings = self.profile / ".claude/settings.json"
         settings.write_text('{"theme": "dark"}', encoding="utf-8")
+        config = self.profile / ".codex/config.toml"
+        config.write_text("[tui]\nscreen_reader_detection_done = true\n", encoding="utf-8")
         self.install()
         self.assertEqual(settings.read_text(encoding="utf-8"), '{"theme": "dark"}')
+        self.assertEqual(
+            config.read_text(encoding="utf-8"), "[tui]\nscreen_reader_detection_done = true\n"
+        )
         first = self.snapshot()
 
         self.set_lock(self.second.lock())
@@ -570,7 +613,13 @@ class InstallTests(AdopterCase):
         self.install()
         linked = self.worktree()
         os.environ["MARKER"] = "kept"
-        for inherited in ({}, {"CLAUDE_CONFIG_DIR": "/elsewhere", "CODEX_HOME": "/elsewhere"}):
+        elsewhere = {
+            "CLAUDE_CONFIG_DIR": "/elsewhere",
+            "CODEX_HOME": "/elsewhere",
+            "ENABLE_CLAUDEAI_MCP_SERVERS": "true",
+            "CLAUDE_CODE_DISABLE_ARTIFACT": "0",
+        }
+        for inherited in ({}, elsewhere):
             os.environ.update(inherited)
             for name in ("claude-code", "codex"):
                 with self.subTest(name=name, inherited=bool(inherited)):
@@ -760,15 +809,21 @@ class SkillDirectoryTests(AdopterCase):
         self.assertTrue(synced.is_dir())
         synced.rmdir()
 
-        both = {"syncClaudeAiPlugins": False, "syncClaudeAiSkills": False}
+        both = dict(install_workflow.PROFILE_SETTINGS)
+        without = {key: value for key, value in both.items() if key != "enableArtifact"}
         for label, text in (
             ("malformed", "{"),
             ("not an object", "[]"),
             ("no keys", "{}"),
             ("one key", '{"syncClaudeAiSkills": false}'),
+            ("only the sync keys", '{"syncClaudeAiSkills": false, "syncClaudeAiPlugins": false}'),
             ("skills on", json.dumps(both | {"syncClaudeAiSkills": True})),
             ("plugins on", json.dumps(both | {"syncClaudeAiPlugins": True})),
             ("not a boolean", json.dumps(both | {"syncClaudeAiSkills": 0})),
+            ("connectors on", json.dumps(both | {"disableClaudeAiConnectors": False})),
+            ("connectors as text", json.dumps(both | {"disableClaudeAiConnectors": "true"})),
+            ("artifact on", json.dumps(both | {"enableArtifact": True})),
+            ("no artifact key", json.dumps(without)),
         ):
             with self.subTest(label):
                 self.settings.write_text(text, encoding="utf-8")
@@ -780,6 +835,125 @@ class SkillDirectoryTests(AdopterCase):
             self.assertBothRolesRefuse("claude-code", self.settings)
         self.settings.write_text(json.dumps(both | {"theme": "dark"}), encoding="utf-8")
         self.assertBothRolesStart("claude-code")
+
+    def test_the_codex_profile_must_turn_account_apps_and_plugins_off(self):
+        config = self.profile / ".codex/config.toml"
+        installed = config.read_text(encoding="utf-8")
+        self.assertBothRolesStart("codex")
+        for label, text in (
+            ("malformed", "[features\n"),
+            ("no features", "[tui]\nx = 1\n"),
+            ("features not a table", "features = 1\n"),
+            ("apps on", "[features]\napps = true\nremote_plugin = false\n"),
+            ("plugins on", "[features]\napps = false\nremote_plugin = true\n"),
+            ("apps missing", "[features]\nremote_plugin = false\n"),
+            ("text, not a boolean", '[features]\napps = "false"\nremote_plugin = false\n'),
+            ("connectors alias", installed + "connectors = true\n"),
+        ):
+            with self.subTest(label):
+                config.write_text(text, encoding="utf-8")
+                self.assertBothRolesRefuse("codex", config)
+                self.install()
+                self.assertEqual(config.read_text(encoding="utf-8"), text)
+        with self.subTest("missing"):
+            config.unlink()
+            self.assertBothRolesRefuse("codex", config)
+        config.write_text(
+            installed + 'connectors = false\n\n[projects."/x"]\ntrust_level = "trusted"\n',
+            encoding="utf-8",
+        )
+        self.assertBothRolesStart("codex")
+        self.assertBothRolesStart("claude-code")
+
+    def test_cached_codex_plugins_refuse_and_are_never_deleted(self):
+        cache = self.profile / ".codex/plugins/cache"
+        cache.mkdir(parents=True)
+        self.assertBothRolesStart("codex")
+        plugin = cache / "openai-curated-remote"
+        write(plugin, "google-drive/0.1.32/skills/google-docs/SKILL.md", "# docs\n")
+        self.assertBothRolesRefuse("codex", plugin)
+        self.assertBothRolesStart("claude-code")
+        self.install()
+        self.assertTrue((plugin / "google-drive/0.1.32/skills/google-docs/SKILL.md").is_file())
+
+    def test_project_codex_configuration_on_the_path_is_checked(self):
+        deep = self.linked / "sub" / "deep"
+        deep.mkdir(parents=True)
+        for where in (self.linked, self.linked / "sub"):
+            config = where / ".codex" / "config.toml"
+            for label, text in (
+                ("apps on", "[features]\napps = true\n"),
+                ("plugins on", "[features]\nremote_plugin = true\n"),
+                ("connectors alias", "[features]\napps = false\nconnectors = true\n"),
+                ("malformed", "[features\n"),
+                ("features not a table", "features = 1\n"),
+            ):
+                with self.subTest(where=where.name, case=label):
+                    write(where, ".codex/config.toml", text)
+                    author = self.session(deep, "--role", "author", name="codex")
+                    self.assertRefuses(author, str(config))
+                    claude = self.session(deep, "--role", "author", name="claude-code")
+                    self.assertStarts(claude, "claude-code")
+            for text in ("[features]\napps = false\nremote_plugin = false\n", "[tui]\nx = 1\n"):
+                write(where, ".codex/config.toml", text)
+                self.assertStarts(self.session(deep, "--role", "author", name="codex"), "codex")
+            config.unlink()
+        # A subdirectory that is not on the path to the current directory is not loaded.
+        write(self.linked, "other/.codex/config.toml", "[features]\napps = true\n")
+        self.assertStarts(self.session(deep, "--role", "author", name="codex"), "codex")
+
+    def test_a_reviewer_refuses_a_project_codex_configuration_the_trusted_ref_tracks(self):
+        write(self.repo, ".codex/config.toml", "[features]\nconnectors = true\n")
+        save(self.repo)
+        linked = self.worktree("tracked")
+        self.assertRefuses(
+            self.reviewer(linked, name="codex"), str(linked / ".codex" / "config.toml")
+        )
+
+    def test_codex_must_report_its_effective_features_as_off(self):
+        log = self.base / "features.log"
+        os.environ["FAKE_FEATURES_LOG"] = str(log)
+        self.assertBothRolesStart("codex")
+        calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(calls, [[str(self.linked), f"{self.profile}/.codex"]] * 2)
+        for label, variables in (
+            ("apps on", {"FAKE_FEATURES": "apps stable true\nremote_plugin stable false"}),
+            ("plugins on", {"FAKE_FEATURES": "apps stable false\nremote_plugin stable true"}),
+            ("a line missing", {"FAKE_FEATURES": "apps stable false"}),
+            ("non-zero exit", {"FAKE_FEATURES_EXIT": "3"}),
+        ):
+            with self.subTest(label):
+                os.environ.update(variables)
+                self.assertBothRolesRefuse("codex", f"{CLIENT[0]} features list")
+                for key in variables:
+                    del os.environ[key]
+        log.unlink()
+        self.assertBothRolesStart("claude-code")
+        self.assertFalse(log.exists())
+
+    def test_the_effective_features_check_times_out(self):
+        environment = {**os.environ, "FAKE_FEATURES_SLEEP": "5"}
+        with mock.patch.object(install_workflow, "FEATURES_TIMEOUT", 0.5):
+            found = install_workflow.codex_effective_findings(CLIENT[0], environment)
+        self.assertEqual(len(found), 1)
+        self.assertIn("could not report its features", found[0][1])
+
+    def test_a_claude_code_reviewer_is_told_about_built_in_mods(self):
+        reviewer = self.reviewer(self.linked, name="claude-code")
+        self.assertStarts(reviewer, "claude-code")
+        self.assertIn(install_workflow.BUILT_IN_NOTE, reviewer.stderr)
+        self.assertIn("easel", install_workflow.BUILT_IN_NOTE)
+        for result in (
+            self.session(self.linked, "--role", "author", name="claude-code"),
+            self.reviewer(self.linked, name="codex"),
+        ):
+            self.assertNotIn(install_workflow.BUILT_IN_NOTE, result.stderr)
+
+    def test_codex_sessions_need_tomllib(self):
+        clone = install_workflow.Clone(self.linked)
+        with mock.patch.dict(sys.modules, {"tomllib": None}):
+            found = install_workflow.codex_profile_findings(clone)
+        self.assertIn("Codex sessions need Python 3.11 or later", found[0][1])
 
     def test_a_skill_directory_replaced_by_a_link_is_refused(self):
         own = self.claude / "skills"
@@ -1036,6 +1210,25 @@ class PatternTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(f"`{path}`", section)
         self.assertNotRegex(text, r"(?i)unset[^.]*(CLAUDE_CONFIG_DIR|CODEX_HOME)|env -u ")
+
+    def test_consumer_adoption_reproduces_the_account_switches(self):
+        text = ADOPTION.read_text(encoding="utf-8")
+        block = text.split("<!-- profile-settings -->", 1)[1].split("```")[1]
+        self.assertEqual(json.loads(block.split("\n", 1)[1]), install_workflow.PROFILE_SETTINGS)
+        block = text.split("<!-- codex-features -->", 1)[1].split("```")[1]
+        self.assertEqual(block.split("\n", 1)[1], install_workflow.CODEX_CONFIG)
+        for name in (
+            "ENABLE_CLAUDEAI_MCP_SERVERS",
+            "CLAUDE_CODE_DISABLE_ARTIFACT",
+            "plugins/cache/",
+            "easel",
+            "features.connectors",
+            "certify_sessions.py",
+            "Python 3.11",
+            "no complete local package",
+        ):
+            with self.subTest(name=name):
+                self.assertIn(name, text)
 
     def test_the_example_lock_is_valid(self):
         data = (HERE / "workflow.lock.example.json").read_bytes()
