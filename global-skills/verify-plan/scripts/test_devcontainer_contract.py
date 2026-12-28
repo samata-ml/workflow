@@ -1456,6 +1456,178 @@ esac
 """
 
 
+def published_source(root: Path, target: Path, environment: dict[str, str]) -> None:
+    """Clone `root` into `target`, then commit there the tree that `git add -A` would publish.
+
+    That tree is tracked files plus untracked files that are not ignored, with uncommitted
+    changes and a pending merge's resolution, so a merge under verification rehearses its
+    result rather than `HEAD`. Everything is written in the clone, with its own index: the
+    repository at `root` keeps its index, refs, stash, working tree and merge state, and
+    gains no objects. A tree that matches `HEAD` leaves the plain clone, as before.
+    """
+    env = {
+        name: value
+        for name, value in environment.items()
+        if name not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
+    }
+
+    def git(*argv: str, **options) -> bytes:
+        return subprocess.run(
+            ["git", *argv],
+            env=options.pop("env", env),
+            capture_output=True,
+            timeout=300,
+            check=True,
+            **options,
+        ).stdout
+
+    git("clone", "--quiet", "--no-local", str(root), str(target))
+    listed = git("-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    # Unmerged entries are listed once per stage; a deleted tracked file is not published.
+    paths = sorted(
+        {
+            path.rstrip(b"/")
+            for path in listed.split(b"\0")
+            if path and os.path.lexists(root / os.fsdecode(path))
+        }
+    )
+    private = target / ".git"
+    index = {**env, "GIT_INDEX_FILE": str(private / "published-index")}
+    tree_of = ("--git-dir", str(private), "--work-tree", str(root))
+    git(
+        *tree_of,
+        "update-index",
+        "--add",
+        "-z",
+        "--stdin",
+        input=b"\0".join(paths) + b"\0",
+        env=index,
+    )
+    tree = git(*tree_of, "write-tree", env=index).decode().strip()
+    (private / "published-index").unlink()
+    if tree == git("-C", str(target), "rev-parse", "HEAD^{tree}").decode().strip():
+        return
+    identity = ("-c", "user.name=Rehearsal", "-c", "user.email=rehearsal@example.invalid")
+    message = ("-m", "The working tree under verification")
+    commit = git("-C", str(target), *identity, "commit-tree", tree, "-p", "HEAD", *message)
+    git("-C", str(target), "reset", "--quiet", "--hard", commit.decode().strip())
+
+
+class PublishedSourceTest(TemporaryCase):
+    """The rehearsal's source is the tree under verification, built without touching it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            self.env.pop(name, None)
+        self.real = self.tmp / "real"
+        self.real.mkdir()
+        self.git("init", "-q", "-b", "main")
+        (self.real / ".gitignore").write_text("ignored.txt\n")
+        (self.real / "tracked.txt").write_text("committed\n")
+        (self.real / "deleted.txt").write_text("deleted\n")
+        self.git("add", ".gitignore", "tracked.txt", "deleted.txt")
+        self.git("commit", "-q", "-m", "base")
+
+    def git(self, *argv: str, check: bool = True) -> str:
+        identity = ("-c", "user.name=T", "-c", "user.email=t@example.invalid")
+        return subprocess.run(
+            ["git", "--no-optional-locks", *identity, *argv],
+            cwd=self.real,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=check,
+        ).stdout
+
+    def state(self) -> tuple:
+        git_dir = self.real / ".git"
+        return (
+            self.git("status", "--porcelain=v2", "--branch", "--untracked-files=all"),
+            self.git("rev-parse", "HEAD"),
+            (git_dir / "index").read_bytes(),
+            self.git("for-each-ref"),
+            self.git("stash", "list"),
+            self.git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False),
+            sorted(
+                path.relative_to(self.real)
+                for path in self.real.rglob("*")
+                if ".git" not in path.parts
+            ),
+        )
+
+    def build(self) -> Path:
+        before = self.state()
+        source = self.tmp / f"source-{len(list(self.tmp.glob('source-*')))}"
+        published_source(self.real, source, self.env)
+        self.assertEqual(self.state(), before)
+        status = subprocess.run(
+            ["git", "-C", str(source), "status", "--porcelain"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(status.stdout, "")
+        return source
+
+    def tracked(self, source: Path) -> list[str]:
+        listed = subprocess.run(
+            ["git", "-C", str(source), "ls-files"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return listed.stdout.split()
+
+    def test_a_clean_tree_gives_the_plain_clone(self) -> None:
+        source = self.build()
+        head = subprocess.run(
+            ["git", "-C", str(source), "rev-parse", "HEAD"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(head.stdout, self.git("rev-parse", "HEAD"))
+
+    def test_uncommitted_and_untracked_files_are_published_and_ignored_ones_are_not(self) -> None:
+        (self.real / "tracked.txt").write_text("uncommitted\n")
+        (self.real / "untracked.txt").write_text("untracked\n")
+        (self.real / "ignored.txt").write_text("ignored\n")
+        (self.real / "deleted.txt").unlink()
+        source = self.build()
+        self.assertEqual((source / "tracked.txt").read_text(), "uncommitted\n")
+        self.assertEqual((source / "untracked.txt").read_text(), "untracked\n")
+        self.assertFalse((source / "ignored.txt").exists())
+        self.assertFalse((source / "deleted.txt").exists())
+        self.assertEqual(self.tracked(source), [".gitignore", "tracked.txt", "untracked.txt"])
+
+    def test_a_pending_merge_publishes_its_resolution(self) -> None:
+        self.git("switch", "-q", "-c", "side")
+        (self.real / "tracked.txt").write_text("side\n")
+        self.git("commit", "-q", "-am", "side")
+        self.git("switch", "-q", "main")
+        (self.real / "tracked.txt").write_text("main\n")
+        self.git("commit", "-q", "-am", "main")
+        merge = subprocess.run(
+            ["git", "merge", "--no-ff", "--no-commit", "side"],
+            cwd=self.real,
+            env=self.env,
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(merge.returncode, 0)
+        (self.real / "tracked.txt").write_text("resolved\n")
+        self.git("add", "tracked.txt")
+        source = self.build()
+        self.assertEqual((source / "tracked.txt").read_text(), "resolved\n")
+        self.assertTrue(self.git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip())
+
+
 class LegacyTest(TemporaryCase):
     """The cut ledger's holds and the transition rehearsal, without Docker."""
 
@@ -1543,15 +1715,10 @@ class LegacyTest(TemporaryCase):
             "FAKE_INSTALLS": str(self.tmp / "installs.txt"),
             "GIT_CONFIG_GLOBAL": os.devnull,
         }
-        # A private original: other sessions may move this repository's refs meanwhile.
+        # A private original: other sessions may move this repository's refs meanwhile. It
+        # holds the tree under verification, such as a merge resolved but not yet committed.
         source = self.tmp / "original"
-        subprocess.run(
-            ["git", "clone", "--quiet", "--no-local", str(ROOT), str(source)],
-            env=environment,
-            capture_output=True,
-            timeout=300,
-            check=True,
-        )
+        published_source(ROOT, source, environment)
         work = self.tmp / "rehearsal"
         argv = [sys.executable, "-B", str(STARTERS / "fixtures" / "legacy.py"), "rehearse"]
         result = subprocess.run(
