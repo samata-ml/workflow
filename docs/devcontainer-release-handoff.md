@@ -1,6 +1,6 @@
 # Dev Container release handoff
 
-This handoff gives [V1 workflow bundle publication](../specification/plans/v1-workflow-bundle-publication.md) the reviewed Dev Container inputs, the evidence behind them and the checks still open. It publishes nothing. No image, bundle or pin is public yet, and the evidence below does not certify any sibling repository.
+This handoff gives [V1 workflow bundle publication](../specification/plans/archive/v1-workflow-bundle-publication.md) the reviewed Dev Container inputs, the evidence behind them and the checks still open. It publishes nothing. No image, bundle or pin is public yet, and the evidence below does not certify any sibling repository.
 
 ## Recorded hosted run
 
@@ -97,7 +97,7 @@ Publishing needs its own workflow and trigger. Pull request jobs and candidate t
 
 ## Legacy retirement
 
-[V1 workflow bundle publication](../specification/plans/v1-workflow-bundle-publication.md) and [V1 sibling cuts](../specification/plans/v1-sibling-cuts.md) receive the inspected [replacement inventory](devcontainer-retirement.md#inventory) and the runnable [rehearsal](devcontainer-retirement.md#rehearsal). The rehearsal uses synthetic plans and a synthetic ledger. Each owner keeps its real ledger private and records its own fresh-clone and rollback evidence before retiring an active instruction.
+[V1 workflow bundle publication](../specification/plans/archive/v1-workflow-bundle-publication.md) and [V1 sibling cuts](../specification/plans/v1-sibling-cuts.md) receive the inspected [replacement inventory](devcontainer-retirement.md#inventory) and the runnable [rehearsal](devcontainer-retirement.md#rehearsal). The rehearsal uses synthetic plans and a synthetic ledger. Each owner keeps its real ledger private and records its own fresh-clone and rollback evidence before retiring an active instruction.
 
 ## Gates before release
 

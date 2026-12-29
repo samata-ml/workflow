@@ -12,6 +12,10 @@ The [Dev Container guide](../docs/dev-containers.md) is the contributor entry po
 
 The [legacy setup retirement procedure](../docs/devcontainer-retirement.md) covers removing the manual host setup from the contributor lane. It names the evidence that protects existing plans during the public cut: a private ledger with no hold, protected citations that still resolve, and verification of both the contributor lane and the pinned private lane before and after a rollback.
 
+## Published artefacts and adoption
+
+The published bundle, its release manifest and the pins an adopter records are described in [workflow bundle release](../docs/workflow-release.md). An adopting repository installs a reviewed revision into its own clone with the [clone-local workflow install](../docs/consumer-adoption.md#clone-local-workflow-install).
+
 ## Work entry points
 
 **Public work** enters through GitHub issues. Each public repository takes new deferred work as an issue labelled `deferred`, public maintainer actions as issues labelled `maintainer-action`, and requests from other repositories as `request` issues owned by the receiver. Unaccepted ideas start in organisation Discussions, and one private organisation Project shows the queue. An issue is worked only once a maintainer labels it `accepted`. The conventions are in [Public issue intake](../docs/WORKFLOW.md#public-issue-intake), and per-repository adoption steps are in the [consumer adoption guide](../docs/consumer-adoption.md).

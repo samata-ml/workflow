@@ -102,7 +102,7 @@ Each repository owns its configuration, setup, verification and release. Starter
 - **`spoke/`** is a single-image configuration with an example setup hook, `scripts/dev/container-setup`, and an example thin child Dockerfile.
 - **`governance/`** builds locally from its own copy of the base recipe. It names no hub image, bundle or pin, so it works before the hub image exists. Policy generation and the first governance revision are not part of it.
 
-No public image is published yet. [V1 workflow bundle publication](../specification/plans/v1-workflow-bundle-publication.md) owns publishing it; until then there is no digest to adopt, and no placeholder may be committed as one.
+No public image is published yet. [V1 workflow bundle publication](../specification/plans/archive/v1-workflow-bundle-publication.md) owns publishing it; until then there is no digest to adopt, and no placeholder may be committed as one.
 
 ### Pin the base image
 
