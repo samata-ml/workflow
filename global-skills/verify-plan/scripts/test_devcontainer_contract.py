@@ -1493,7 +1493,8 @@ def published_source(root: Path, target: Path, environment: dict[str, str]) -> N
     )
     private = target / ".git"
     index = {**env, "GIT_INDEX_FILE": str(private / "published-index")}
-    tree_of = ("--git-dir", str(private), "--work-tree", str(root))
+    # From the root: update-index reads the listed paths relative to the current directory.
+    tree_of = ("-C", str(root), "--git-dir", str(private), "--work-tree", str(root))
     git(
         *tree_of,
         "update-index",
@@ -1594,17 +1595,32 @@ class PublishedSourceTest(TemporaryCase):
         )
         self.assertEqual(head.stdout, self.git("rev-parse", "HEAD"))
 
-    def test_uncommitted_and_untracked_files_are_published_and_ignored_ones_are_not(self) -> None:
+    def assert_dirty_tree_published(self, cwd: Path | None = None) -> None:
         (self.real / "tracked.txt").write_text("uncommitted\n")
         (self.real / "untracked.txt").write_text("untracked\n")
         (self.real / "ignored.txt").write_text("ignored\n")
+        (self.real / "sub").mkdir()
+        (self.real / "sub" / "nested.txt").write_text("nested\n")
         (self.real / "deleted.txt").unlink()
-        source = self.build()
+        with contextlib.chdir(cwd or Path.cwd()):
+            source = self.build()
         self.assertEqual((source / "tracked.txt").read_text(), "uncommitted\n")
         self.assertEqual((source / "untracked.txt").read_text(), "untracked\n")
+        self.assertEqual((source / "sub" / "nested.txt").read_text(), "nested\n")
         self.assertFalse((source / "ignored.txt").exists())
         self.assertFalse((source / "deleted.txt").exists())
-        self.assertEqual(self.tracked(source), [".gitignore", "tracked.txt", "untracked.txt"])
+        self.assertEqual(
+            self.tracked(source), [".gitignore", "sub/nested.txt", "tracked.txt", "untracked.txt"]
+        )
+
+    def test_uncommitted_and_untracked_files_are_published_and_ignored_ones_are_not(self) -> None:
+        self.assert_dirty_tree_published()
+
+    def test_a_subdirectory_of_the_repository_as_current_directory_publishes_the_same(
+        self,
+    ) -> None:
+        # The suite runs from its own folder, inside the repository it rehearses.
+        self.assert_dirty_tree_published(cwd=self.real / "sub")
 
     def test_a_pending_merge_publishes_its_resolution(self) -> None:
         self.git("switch", "-q", "-c", "side")
