@@ -1,6 +1,6 @@
 # V1 workflow bundle and container publication handoff
 
-**Status:** ready | **Updated:** 2026-12-29T11:23:55Z
+**Status:** implemented | **Updated:** 2026-12-29T14:36:57Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-28T20:40:43Z | **Verification:** approved
 **Verified hash:** sha256:ab7eb9a60e87916251015cb0b47a5bf59a5b81135ffee867eaa7cd664f312d13
@@ -276,9 +276,9 @@ Round 5 (E5) certifies Codex on the E5 revision. Claude Code's launch behaviour 
 
 ## Verification and definition of done
 
-- [ ] All task acceptance criteria are met, relevant registered commands pass, and evidence is recorded against the exact revision.
-- [ ] Specification changes match delivered behaviour. No unintended paths changed.
-- [ ] Existing fixtures are reused and focused cases cover the failure modes named in the tasks. Browser accessibility is not affected.
+- [x] All task acceptance criteria are met, relevant registered commands pass, and evidence is recorded against the exact revision.
+- [x] Specification changes match delivered behaviour. No unintended paths changed.
+- [x] Existing fixtures are reused and focused cases cover the failure modes named in the tasks. Browser accessibility is not affected.
 
 ## Risks and open questions
 
