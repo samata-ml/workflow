@@ -1,6 +1,6 @@
 # V1 workflow bundle and container publication handoff
 
-**Status:** ready | **Updated:** 2026-12-28T22:29:35Z
+**Status:** ready | **Updated:** 2026-12-29T11:23:55Z
 **Authors:** Codex (GPT-6), Claude Code (claude-opus-5-5), Claude Code (claude-sonnet-5-5) | **Created:** 2026-12-18T11:32:33Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-28T20:40:43Z | **Verification:** approved
 **Verified hash:** sha256:ab7eb9a60e87916251015cb0b47a5bf59a5b81135ffee867eaa7cd664f312d13
@@ -268,11 +268,11 @@ Round 5 (E5) certifies Codex on the E5 revision. Claude Code's launch behaviour 
 - **Must not touch:** `devcontainer/`, `.devcontainer/`, `templates/devcontainer/`, `scripts/dev/post-create`, `.github/workflows/devcontainer.yml`, `specification/plans/archive/`, `specification/requests/` — consumed unchanged from the archived migration
 - **Implementation:** Start only when the Dev Container migration is `archived` in this branch (after R1 and R2, at `specification/plans/archive/dev-container-migration.md`) and R1 and R2 are complete; until then record an escalation and leave T3 pending. Add `build-image-amd64` and `build-image-arm64` jobs on hosted native `ubuntu-24.04` and `ubuntu-24.04-arm` runners with `contents: read` only. Each creates a `docker-container` builder with the pinned `docker/setup-buildx-action` (the default `docker` driver cannot export `type=oci`) and builds `devcontainer/base/` with the migration's recipe as an OCI-layout archive (`docker buildx build --platform <platform> --provenance=false --sbom=false --output type=oci,dest=image-<arch>.oci.tar devcontainer/base`); provenance and SBOM attestations are disabled so that each archive holds exactly one image manifest, and the image's integrity evidence is the cosign signature on the index digest and uploads it with the pinned `actions/upload-artifact` as artifact `image-<arch>`; neither job can push. A job in the `release` environment (`needs` both, `packages: write`, `id-token: write`) downloads both artifacts with the pinned `actions/download-artifact`, checks that each archive's `index.json` lists exactly one image manifest and that its platform is the expected one (any attestation manifest fails the check), pushes each to `ghcr.io/samata-ml/workflow-devcontainer` under the tag `<first 12 hex of commit>-<arch>` with the runner image's `skopeo copy oci-archive:<file> docker://<reference>`, creates one OCI index tagged `<first 12 hex of commit>` from the two pushed digests with `docker buildx imagetools create`, signs the index digest keylessly with the pinned cosign, and records `image` in the release manifest. T3 confirms that `skopeo` is present on the runner image and records its version; if it is absent, T3 stops and escalates. Extend `install_workflow.py verify` to check, when the lock has `image`, the index digest, both platforms and the cosign signature against the lock's signer, anonymously. Document a disposable local registry rehearsal (`registry:2` pinned by digest) in `docs/workflow-release.md`.
 - **Acceptance criteria:**
-  - [ ] `test_publish_workflow.py` shows the two image jobs run on the two native hosted runners with `contents: read` only, use a pinned `docker/setup-buildx-action` builder and `--provenance=false --sbom=false`, upload OCI-layout artifacts that the `release`-environment job downloads, and that only that job holds `packages: write`.
-  - [ ] Installer fixtures: a lock whose image index lacks one architecture, has a different digest or lacks a valid signature fails `verify`; reverting the lock restores both the bundle and the image pin together.
-  - [ ] The disposable registry rehearsal is run once and its commands and resulting index digest are recorded as task evidence.
+  - [x] `test_publish_workflow.py` shows the two image jobs run on the two native hosted runners with `contents: read` only, use a pinned `docker/setup-buildx-action` builder and `--provenance=false --sbom=false`, upload OCI-layout artifacts that the `release`-environment job downloads, and that only that job holds `packages: write`.
+  - [x] Installer fixtures: a lock whose image index lacks one architecture, has a different digest or lacks a valid signature fails `verify`; reverting the lock restores both the bundle and the image pin together.
+  - [x] The disposable registry rehearsal is run once and its commands and resulting index digest are recorded as task evidence.
 - **Verification:** `bun run release:test`, `bun run github:test`, `bun run verify`, `bun run plans:check`, and the disposable registry rehearsal in `docs/workflow-release.md`.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-29T11:23:55Z)
 
 ## Verification and definition of done
 
