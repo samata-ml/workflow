@@ -1,0 +1,207 @@
+name: publish-workflow
+
+# Publishes the reviewed workflow bundle and Dev Container image from `main`. Only the `publish`
+# job can write, and only after the protected `release` environment approves it. See
+# docs/workflow-release.md.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-workflow
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse any ref other than main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "FAIL publish: dispatch this workflow from main"
+            exit 1
+          fi
+      - name: Check out the dispatched commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: "3.13.1"
+      - name: Export, scan and assemble the bundle
+        run: |
+          python3 templates/public-release/build_bundle.py --source "$GITHUB_SHA" \
+            --bundle "$RUNNER_TEMP/dist/workflow-bundle.tar.gz" \
+            --release-manifest "$RUNNER_TEMP/dist/release-manifest.json"
+      - name: Hand the assets to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workflow-bundle
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+  build-image-amd64:
+    name: build-image-amd64
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the dispatched commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Create a docker-container builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker-container
+      - name: Build the base as an OCI-layout archive
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --output type=oci,dest=image-amd64.oci.tar devcontainer/base
+      - name: Hand the image to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-amd64
+          path: image-amd64.oci.tar
+          if-no-files-found: error
+
+  build-image-arm64:
+    name: build-image-arm64
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the dispatched commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Create a docker-container builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker-container
+      - name: Build the base as an OCI-layout archive
+        run: |
+          docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
+            --output type=oci,dest=image-arm64.oci.tar devcontainer/base
+      - name: Hand the image to the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-arm64
+          path: image-arm64.oci.tar
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: [build, build-image-amd64, build-image-arm64]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      packages: write
+    steps:
+      - name: Check out the dispatched commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Refuse a commit that already has a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="workflow-bundle-${GITHUB_SHA:0:12}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "FAIL publish: $tag is already released"
+            exit 1
+          fi
+      - name: Download the assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workflow-bundle
+          path: dist
+      - name: Download the amd64 image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-amd64
+          path: images
+      - name: Download the arm64 image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-arm64
+          path: images
+      - name: Check that each archive holds one image of its platform
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            python3 templates/public-release/build_bundle.py check-image \
+              --archive "images/image-$arch.oci.tar" --platform "linux/$arch"
+          done
+      - name: Fetch the pinned cosign
+        env:
+          # The version and digest of workflow.lock.example.json.
+          COSIGN_VERSION: "3.1.7"
+          COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/cosign" | sha256sum --check
+          chmod 0755 "$RUNNER_TEMP/cosign"
+      - name: Sign in to the container registry with the job token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Push, index and sign the image
+        run: |
+          set -euo pipefail
+          skopeo --version
+          image=ghcr.io/samata-ml/workflow-devcontainer
+          tag="${GITHUB_SHA:0:12}"
+          for arch in amd64 arm64; do
+            skopeo copy --preserve-digests --digestfile "$RUNNER_TEMP/$arch.digest" \
+              "oci-archive:images/image-$arch.oci.tar" "docker://$image:$tag-$arch"
+          done
+          amd64=$(cat "$RUNNER_TEMP/amd64.digest")
+          arm64=$(cat "$RUNNER_TEMP/arm64.digest")
+          docker buildx imagetools create --tag "$image:$tag" "$image@$amd64" "$image@$arm64"
+          digest=$(docker buildx imagetools inspect "$image:$tag" --format '{{.Manifest.Digest}}')
+          "$RUNNER_TEMP/cosign" sign --yes "$image@$digest"
+          python3 templates/public-release/build_bundle.py add-image \
+            --digest "$digest" --release-manifest dist/release-manifest.json
+      - name: Attest the bundle
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/workflow-bundle.tar.gz
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$ATTESTATION" dist/workflow-bundle.tar.gz.sigstore.json
+          tag="workflow-bundle-${GITHUB_SHA:0:12}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$tag" --notes "Workflow bundle built from $GITHUB_SHA." \
+            dist/workflow-bundle.tar.gz \
+            dist/workflow-bundle.tar.gz.sigstore.json \
+            dist/release-manifest.json
