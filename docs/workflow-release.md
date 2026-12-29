@@ -14,7 +14,9 @@ dispatches it and approves it.
 | `release-manifest.json`                | The repository, commit, tarball SHA-256, asset names, signer identity and issuer, and the image pin.           |
 
 `templates/public-release/build_bundle.py` builds the tarball and `release-manifest.json`. Two
-builds of one commit are byte-identical. It runs `scan_root.py` over the bundle set and refuses to
+builds of one commit on the same platform and toolchain are byte-identical; its tests prove only
+that. The gzip bytes depend on the zlib that compresses them, so compare builds from different
+platforms by the uncompressed tar (release checklist step 6). It runs `scan_root.py` over the bundle set and refuses to
 build on any finding.
 
 ## Links in the bundle
@@ -97,7 +99,14 @@ Without this environment GitHub creates an unprotected one on first use, so set 
    workflow-devcontainer > Package settings** and change the visibility to **Public**. GitHub
    creates a new package as private, and adopters pull it anonymously.
 6. Confirm the anonymous download, attestation and image as below, and check that the tarball
-   SHA-256 equals `bundle.sha256` in `release-manifest.json` and in your local build.
+   SHA-256 equals `bundle.sha256` in `release-manifest.json`. Compare your local build by the
+   SHA-256 of the uncompressed tar, because a different zlib (a macOS build, for example)
+   compresses the same tar to different gzip bytes:
+
+   ```bash
+   gzip -dc workflow-bundle.tar.gz | shasum -a 256
+   gzip -dc /tmp/workflow-bundle.tar.gz | shasum -a 256
+   ```
 
 Never replace the assets of a published release. Publish a new commit instead.
 
@@ -146,9 +155,8 @@ Confirmed on 2026-12-23 against the cosign v3.1.7 command reference and source:
   verification needs the Sigstore TUF host even though the attestation bundle is a local file.
 - GitHub uses the Sigstore public good instance for artifact attestations of public repositories.
 
-No cosign run against a real GitHub attestation has happened yet. GitHub's own offline guide uses
-`gh attestation verify`. The first live release is therefore the first end-to-end proof; if cosign
-rejects the attestation then, do not adopt the release, and reopen the plan.
+GitHub's own offline guide uses `gh attestation verify`; the first live release (below) confirmed
+the cosign command end to end.
 
 ## Disposable registry rehearsal
 
@@ -213,5 +221,11 @@ The tests in `templates/public-release/` and `templates/github/` use temporary r
 read the workflow file. They publish nothing, contact no host and do not exercise GitHub's
 environment protection, attestation or release APIs. The first live publication, and its evidence,
 belong to the V1 cut (`specification/plans/v1-sibling-cuts.md`, phase 1). The image fixtures
-likewise use a fake registry and verifier, so the first live release is also the first proof of
-the push to GHCR, the keyless signature, `cosign verify` on it and the anonymous pull.
+likewise use a fake registry and verifier.
+
+The first live release, `workflow-bundle-f66b9da334ac` (commit
+`f66b9da334accb91132c4b8474ef6e777b2daef9`, published 2026-12-29), passed every check from a
+credential-free shell with cosign v3.1.7: the tarball SHA-256 matched `release-manifest.json`,
+`cosign verify-blob-attestation` printed `Verified OK`, the anonymously pulled index
+`sha256:5fea02f777094a77e66e7d49b084771d32ba58f287c911780c8c1b29ae776101` held exactly
+`linux/amd64` and `linux/arm64`, and `cosign verify` accepted the image's keyless signature.
