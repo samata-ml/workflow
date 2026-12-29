@@ -1629,14 +1629,19 @@ class PublishedSourceTest(TemporaryCase):
         self.git("switch", "-q", "main")
         (self.real / "tracked.txt").write_text("main\n")
         self.git("commit", "-q", "-am", "main")
+        # With the identity, as git refuses a merge without one where it cannot guess an email (CI).
         merge = subprocess.run(
-            ["git", "merge", "--no-ff", "--no-commit", "side"],
+            ["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid"]
+            + ["merge", "--no-ff", "--no-commit", "side"],
             cwd=self.real,
             env=self.env,
             capture_output=True,
+            text=True,
             check=False,
         )
         self.assertNotEqual(merge.returncode, 0)
+        self.assertIn("CONFLICT", merge.stdout)
+        self.assertTrue(self.git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip())
         (self.real / "tracked.txt").write_text("resolved\n")
         self.git("add", "tracked.txt")
         source = self.build()
