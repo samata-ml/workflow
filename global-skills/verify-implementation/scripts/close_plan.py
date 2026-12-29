@@ -21,7 +21,7 @@ import plan_history
 import review_gate
 import task_gate
 import fix_provenance
-from git_land import pr_lane, read_integrations
+from git_land import conflicted_paths, main_conflict_rid, pr_lane, read_integrations
 from markdown_literals import literal_mask, relative_target
 from reconcile_requests import (
     protect_plan_links,
@@ -45,6 +45,47 @@ def git(*args):
     if result.returncode:
         raise ValueError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout
+
+
+def conflict_merge_entries(text, slug, main):
+    """Completed main-conflict entries that a reviewed main-conflict merge in HEAD resolves.
+
+    Such a merge is the commit of its whole group: a two-parent `{slug} R<n>:` commit naming a
+    main-conflict entry (the subject that `git_land.r_merge_kept` recognises), whose second
+    parent is on MAIN, counts for each completed main-conflict entry whose path conflicted
+    between its parents. Entries may be completed in the merge or in a later commit.
+    """
+    entries = task_gate.main_conflict_entries(text)
+    done = {rid for rid, (checked, _) in task_gate.review_items(text).items() if checked}
+    entries = {rid: path for rid, path in entries.items() if rid in done}
+    resolved = set()
+    if not entries:
+        return resolved
+    for line in git("log", "--merges", "--format=%H %P%x00%s", "HEAD").splitlines():
+        commits, subject = line.split("\0", 1)
+        commit, *parents = commits.split()
+        if (
+            len(parents) != 2
+            or main_conflict_rid(slug, subject, entries) is None
+            or not fix_provenance.ancestor(parents[1], main)
+        ):
+            continue
+        merged = subprocess.run(
+            ["git", "merge-tree", "--write-tree", "--name-only", *parents],
+            cwd=Path.cwd(),
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if merged.returncode not in (0, 1):
+            raise ValueError(f"git merge-tree {commit[:12]}: {merged.stderr.strip()}")
+        _, paths = conflicted_paths(merged) if merged.returncode == 1 else ("", [])
+        resolved.update(
+            rid
+            for rid, entry in entries.items()
+            if any(task_gate.path_matches(path, entry) for path in paths)
+        )
+    return resolved
 
 
 @fix_provenance.original_history()
@@ -79,7 +120,10 @@ def commit_errors(path, base="main", *, allow_empty=False):
         # Task commits may already be on the base branch (an earlier partial
         # integration before the plan was reopened), so search all of HEAD's history.
         history = git("log", "--no-merges", "--format=%s", "HEAD").splitlines()
+        resolved = conflict_merge_entries(text, slug, base_revision)
         for tid in sorted(ids):
+            if tid in resolved:
+                continue
             if not any(re.match(rf"^{re.escape(slug)} {tid}: \S", subject) for subject in history):
                 errors.append(f"Missing commit for {tid}")
     except (ValueError, OSError) as exc:

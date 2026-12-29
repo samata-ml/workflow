@@ -1317,14 +1317,17 @@ def r_merge_kept(root: Path, target: str) -> bool:
     entries = task_gate.main_conflict_entries(text)
     for commit, _, second in merges:
         subject = git(root, "log", "-1", "--format=%s", commit).stdout.strip()
-        found = re.match(rf"^{re.escape(slug)} (R[1-9]\d*): \S", subject)
-        if (
-            not found
-            or found.group(1) not in entries
-            or not ancestor(root, second, "refs/heads/main")
+        if main_conflict_rid(slug, subject, entries) is None or not ancestor(
+            root, second, "refs/heads/main"
         ):
             return False
     return True
+
+
+def main_conflict_rid(slug: str, subject: str, entries) -> str | None:
+    """The R ID of a `{slug} R{n}:` merge subject that names one of the main-conflict ENTRIES."""
+    found = re.match(rf"^{re.escape(slug)} (R[1-9]\d*): \S", subject)
+    return found.group(1) if found and found.group(1) in entries else None
 
 
 @original_graph

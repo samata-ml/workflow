@@ -2165,6 +2165,96 @@ print("FRESH AMENDMENT AUDIT: committed diff, reviewer, maintainer and hashes ma
         self.git("commit", "--allow-empty", "-m", "unrelated work")
         self.assertIn("Invalid commit subject", "\n".join(close.commit_errors(self.path)))
 
+    def main_conflict(self, files, merged="main"):
+        """Implement FILES on the plan branch and change them on main, so a merge conflicts."""
+        self.ready()
+        for name in files:
+            Path(name).write_text("plan\n")
+        self.implement()
+        self.git("switch", "-c", "side" if merged != "main" else "main-work", "main")
+        for name in files:
+            Path(name).write_text("main\n")
+        self.git("add", *files)
+        self.git("commit", "-m", "fixture T1: change on the merged side")
+        if merged == "main":
+            self.git("switch", "main")
+            self.git("merge", "--ff-only", "main-work")
+        self.git("switch", "plan/fixture")
+
+    def record_fixes(self, entries):
+        text = self.path.read_text().replace("## Review fixes\nNone.\n", "## Review fixes\n")
+        lines = "".join(f"- [{mark}] **{rid}** {rest}. Test: ok.\n" for rid, mark, rest in entries)
+        self.path.write_text(text.replace("## Review fixes\n", f"## Review fixes\n{lines}"))
+
+    def resolve(
+        self, files, entries, merged="main", subject="fixture R1: resolve conflicts with main"
+    ):
+        result = subprocess.run(["git", "merge", "--no-commit", merged], capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        for name in files:
+            Path(name).write_text("resolved\n")
+        self.record_fixes(entries)
+        self.git("add", *files, str(self.path))
+        self.git("commit", "-m", subject)
+
+    def missing(self):
+        return [e for e in close.commit_errors(self.path) if e.startswith("Missing commit")]
+
+    def test_main_conflict_merge_is_the_commit_of_a_group_of_one(self):
+        self.main_conflict(["a.txt"])
+        self.resolve(["a.txt"], [("R1", "x", "`a.txt` `main-conflict` — resolve")])
+        self.assertEqual(self.missing(), [])
+
+    def test_main_conflict_merge_is_the_commit_of_a_group_of_two(self):
+        self.main_conflict(["a.txt", "b.txt"])
+        self.resolve(
+            ["a.txt", "b.txt"],
+            [
+                ("R1", "x", "`a.txt` `main-conflict` — resolve"),
+                ("R2", "x", "`b.txt` `main-conflict` — resolve"),
+            ],
+        )
+        self.assertEqual(self.missing(), [])
+
+    def test_main_conflict_entries_completed_after_the_merge_count(self):
+        self.main_conflict(["a.txt", "b.txt"])
+        open_entries = [
+            ("R1", " ", "`a.txt` `main-conflict` — resolve"),
+            ("R2", " ", "`b.txt` `main-conflict` — resolve"),
+        ]
+        self.resolve(["a.txt", "b.txt"], open_entries)
+        # Only completed entries count, so the open group still lacks its commits.
+        self.assertEqual(self.missing(), ["Missing commit for R1", "Missing commit for R2"])
+        self.path.write_text(self.path.read_text().replace("- [ ] **R", "- [x] **R"))
+        self.git("add", str(self.path))
+        self.git("commit", "-m", "fixture R1: record the verified conflict resolution")
+        self.assertEqual(self.missing(), [])
+        self.assertTrue(close.conflict_merge_entries(self.path.read_text(), "fixture", "main"))
+
+    def test_merge_whose_second_parent_is_not_on_main_does_not_count(self):
+        self.main_conflict(["a.txt", "b.txt"], merged="side")
+        self.resolve(
+            ["a.txt", "b.txt"],
+            [
+                ("R1", "x", "`a.txt` `main-conflict` — resolve"),
+                ("R2", "x", "`b.txt` `main-conflict` — resolve"),
+            ],
+            merged="side",
+        )
+        self.assertEqual(self.missing(), ["Missing commit for R1", "Missing commit for R2"])
+
+    def test_merge_counts_only_for_completed_main_conflict_entries_it_resolves(self):
+        self.main_conflict(["a.txt", "b.txt"])
+        self.resolve(
+            ["a.txt", "b.txt"],
+            [
+                ("R1", "x", "`a.txt` `main-conflict` — resolve"),
+                ("R2", "x", "`b.txt` — fix without the main-conflict symbol"),
+                ("R3", "x", "`c.txt` `main-conflict` — a path the merge did not resolve"),
+            ],
+        )
+        self.assertEqual(self.missing(), ["Missing commit for R2", "Missing commit for R3"])
+
     def test_session_branch_on_plan_tip_is_accepted(self):
         self.ready()
         self.implement()
