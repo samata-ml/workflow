@@ -102,7 +102,7 @@ Each repository owns its configuration, setup, verification and release. Starter
 - **`spoke/`** is a single-image configuration with an example setup hook, [`scripts/dev/container-setup`](#workflow-install-during-setup), and an example thin child Dockerfile.
 - **`governance/`** builds locally from its own copy of the base recipe. It names no hub image, bundle or pin, so it works before the hub image exists. Policy generation and the first governance revision are not part of it.
 
-No public image is published yet. [V1 workflow bundle publication](../specification/plans/archive/v1-workflow-bundle-publication.md) owns publishing it; until then there is no digest to adopt, and no placeholder may be committed as one.
+The [first live release](workflow-release.md#fixtures-and-the-first-live-release), `workflow-bundle-f66b9da334ac`, published the public image. Take the digest from that release's `release-manifest.json`, and commit no placeholder as one. The release proves no container readiness, contributor readiness or activation.
 
 ### Pin the base image
 
@@ -179,7 +179,7 @@ Hosted jobs build the image and run the command line route on native `linux/amd6
 
 ## Release handoff
 
-No image or bundle is published yet. The [release handoff](devcontainer-release-handoff.md) records the hosted run that tested the recipe, the gates still open, the cut order and the rollback conditions for maintainers.
+The [first live release](workflow-release.md#fixtures-and-the-first-live-release) published the image and the bundle. Adopters take the image digest from its `release-manifest.json`, and no placeholder is committed as a digest. The release proves no container readiness, contributor readiness or activation. The [release handoff](devcontainer-release-handoff.md) records the hosted run that tested the recipe, the gates still open, the cut order and the rollback conditions for maintainers.
 
 ## Desktop SSH access
 

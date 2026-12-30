@@ -1,6 +1,6 @@
 # Hub prerequisites for the V1 sibling cuts
 
-**Status:** ready | **Updated:** 2026-12-30T09:54:26Z
+**Status:** ready | **Updated:** 2026-12-30T10:13:27Z
 **Authors:** Claude Code (claude-opus-5-6), Claude Code (claude-opus-5-5) | **Created:** 2026-12-29T23:51:28Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-30T00:45:42Z | **Verification:** approved
 **Verified hash:** sha256:0b8c928469b08f1e94abccec9c573551a90e65c7a0eb7350a75dd04ffe1948b5
@@ -140,7 +140,7 @@ The record repeats the contribution restriction below its table: until independe
 
 ## Specification changes
 
-- [ ] `specification/HUMAN.md` — lists each maintainer action for phases 1.1 to 2.4, including the second workflow release, and points to the cut record for its evidence; status none → open item
+- [x] `specification/HUMAN.md` — lists each maintainer action for phases 1.1 to 2.4, including the second workflow release, and points to the cut record for its evidence; status none → open item
 
 ## Implementation tasks
 
@@ -197,25 +197,25 @@ The tasks are independent. An outstanding or held item in the cut record complet
   - Replace "No public image is published yet" and "No image or bundle is published yet" in `docs/dev-containers.md`, and "No image, bundle or pin is public yet" in `docs/devcontainer-release-handoff.md`. Cite the first live release in `docs/workflow-release.md`, say that adopters take the digest from its `release-manifest.json`, and keep the rule that no placeholder is committed as a digest. Say that the release proves no container readiness, contributor readiness or activation.
   - Add the one item in "Maintainer queue item (T3)" to `specification/HUMAN.md`.
 - **Acceptance criteria:**
-  - [ ] The record contains every section and the cut table, with the phase 1.1 release, commit and image index digest matching the release record exactly.
-  - [ ] Only the phase 1.1 release citation is `matched`. Every other row is `outstanding`, or `NOT RUN` in the settings section, and the record says that such a row never completes a task or satisfies a dependency.
-  - [ ] The deferral table has exactly two rows, both open, and the note on further publications.
-  - [ ] The three stale statements are gone, and their replacements cite the first live release.
-  - [ ] No document claims container readiness, contributor readiness, activation or release authority from the published bundle.
-  - [ ] The `specification/HUMAN.md` item is open, lists the actions of phases 1.1 to 2.4 and points to the record. It includes the second workflow release, cut from a `main` commit that contains this plan's merge, with its own recorded approval, before the pin rollback rehearsal.
-  - [ ] The record contains no private path, private review identifier or credential.
+  - [x] The record contains every section and the cut table, with the phase 1.1 release, commit and image index digest matching the release record exactly.
+  - [x] Only the phase 1.1 release citation is `matched`. Every other row is `outstanding`, or `NOT RUN` in the settings section, and the record says that such a row never completes a task or satisfies a dependency.
+  - [x] The deferral table has exactly two rows, both open, and the note on further publications.
+  - [x] The three stale statements are gone, and their replacements cite the first live release.
+  - [x] No document claims container readiness, contributor readiness, activation or release authority from the published bundle.
+  - [x] The `specification/HUMAN.md` item is open, lists the actions of phases 1.1 to 2.4 and points to the record. It includes the second workflow release, cut from a `main` commit that contains this plan's merge, with its own recorded approval, before the pin rollback rehearsal.
+  - [x] The record contains no private path, private review identifier or credential.
 - **Verification:** `bun run verify` and `bun run plans:check`. Read the record against the release record.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-30T10:13:27Z)
 
 ## Verification and definition of done
 
-- [ ] All task acceptance criteria met.
-- [ ] `bun run verify` and `bun run plans:check` pass with no new failures.
-- [ ] Type-check, lint, and build checks pass; the staged-file hook and landing gate enforce formatting.
-- [ ] Privacy and security checks: no record holds private paths, private review identifiers or credentials, and no task applied a setting or published anything.
-- [ ] Script standards: SCRIPT-01, SCRIPT-02, SCRIPT-05 and SCRIPT-07 hold for the checker and the setup hook. SCRIPT-03, SCRIPT-04 and SCRIPT-06 do not apply, because neither selects, caches or repeats checks.
-- [ ] Every item under _Specification changes_ is ticked, and specifications match the implemented code.
-- [ ] No unintended changes outside the tasks' likely files.
+- [x] All task acceptance criteria met.
+- [x] `bun run verify` and `bun run plans:check` pass with no new failures.
+- [x] Type-check, lint, and build checks pass; the staged-file hook and landing gate enforce formatting.
+- [x] Privacy and security checks: no record holds private paths, private review identifiers or credentials, and no task applied a setting or published anything.
+- [x] Script standards: SCRIPT-01, SCRIPT-02, SCRIPT-05 and SCRIPT-07 hold for the checker and the setup hook. SCRIPT-03, SCRIPT-04 and SCRIPT-06 do not apply, because neither selects, caches or repeats checks.
+- [x] Every item under _Specification changes_ is ticked, and specifications match the implemented code.
+- [x] No unintended changes outside the tasks' likely files.
 
 ## Risks and open questions
 

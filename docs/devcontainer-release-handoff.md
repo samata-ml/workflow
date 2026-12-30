@@ -1,6 +1,6 @@
 # Dev Container release handoff
 
-This handoff gives [V1 workflow bundle publication](../specification/plans/archive/v1-workflow-bundle-publication.md) the reviewed Dev Container inputs, the evidence behind them and the checks still open. It publishes nothing. No image, bundle or pin is public yet, and the evidence below does not certify any sibling repository.
+This handoff gives [V1 workflow bundle publication](../specification/plans/archive/v1-workflow-bundle-publication.md) the reviewed Dev Container inputs, the evidence behind them and the checks still open. It publishes nothing. The [first live release](workflow-release.md#fixtures-and-the-first-live-release), `workflow-bundle-f66b9da334ac`, has since published the image and the bundle. Adopters take the image digest from its `release-manifest.json`, and no placeholder is committed as a digest. The release proves no container readiness, contributor readiness or activation, and the evidence below does not certify any sibling repository.
 
 ## Recorded hosted run
 
@@ -106,12 +106,14 @@ The hosted run above is evidence about a plan branch. It does not replace either
 1. **Publish gate.** The publish job runs from a protected default-branch revision in a protected environment that needs the maintainer's approval and holds the only publish credential. The maintainer approves every public release. The release manifest records the public source commit, the image index digest, the bundle SHA-256, the signer identity and the attestation reference.
 2. **Anonymous fork gate.** Before enabling the V1 lane, the maintainer repeats the build and verification on an actual public fork, confirms that the fork's workflow permissions are read-only, and pulls the released image and bundle anonymously by their exact pins. A private rehearsal does not count.
 
-Both gates are pending.
+The publish gate passed with the [first live release](workflow-release.md#fixtures-and-the-first-live-release). The anonymous fork gate remains pending.
 
 ## Cut order
 
+The [cut record](v1-cut-record.md) holds the order, owners and evidence of the V1 cuts.
+
 1. **Governance starts first and on its own.** It builds locally from its own copy of the recipe, with no hub image, bundle or pin, supplies its own policy checks and publishes its first revision before the hub pins it.
-2. **Phase 1.** Publish the workflow bundle, which does not wait for the image. A later release adds the image index, its signature and its digest to the lock. The `web-ml` cut follows as [V1 sibling cuts](../specification/plans/v1-sibling-cuts.md) orders it.
+2. **Phase 1.** Publish the workflow bundle, which does not wait for the image. The first live release included the image index, its signature and its digest. The `web-ml` cut follows as [V1 sibling cuts](../specification/plans/v1-sibling-cuts.md) orders it.
 3. **Phase 2.** Governance pin adoption, conformance activation, the app cut, datasets adoption and retirement of the legacy hub, in the order that plan records. Each repository verifies and lands its own adoption.
 
 ## Rollback and stop conditions

@@ -59,3 +59,15 @@ Record maintainer decisions, approvals and manual observations here as new work 
 
 - [x] Adopt issue forms after labels and Discussions exist (community-health-templates). Once the intake plan's labels and the organisation Discussions exist, an agent copies `templates/community/.github/ISSUE_TEMPLATE/` into `.github/ISSUE_TEMPLATE/` and fills every placeholder, as a `docs:` change. `bun run community:test` must pass, since its real-tree case covers the adopted files.
   - Adopted 2026-12-24 by an agent: `.github/ISSUE_TEMPLATE/bug.yml`, `.github/ISSUE_TEMPLATE/config.yml` and `.github/ISSUE_TEMPLATE/feature.yml`, with `{{ORGANISATION}}` filled as `samata-ml` (the Ideas contact link is https://github.com/orgs/samata-ml/discussions/categories/ideas). Both forms apply only `needs-triage`, which exists (step 2 of the intake item). `bun run community:test` passes.
+
+- [ ] V1 cuts: maintainer actions for phases 1.1 to 2.4 (v1-cut-prerequisites). Record the evidence of each action in the named section of the [V1 cut record](../docs/v1-cut-record.md). The agent applies no setting, pushes nothing and publishes nothing. An outstanding row completes nothing.
+  - **1.1**
+    1. Repeat the build and the credential-free verification of the first live release on a real public fork, confirm that the fork's workflow permissions are read-only, and pull the image and bundle anonymously by their exact pins. Evidence: "Phase 1.1 evidence".
+    2. After the v1-cut-prerequisites plan merges, approve and publish a second workflow release from a `main` commit that contains the merge, and record its own approval. Evidence: "Phase 1.1 evidence".
+    3. Rehearse the pin change and its revert between the two releases. Evidence: "Phase 1.1 evidence".
+    4. Enable private vulnerability reporting on the six code repositories before the `samata-ml/.github` defaults are published, and read back Part C on workflow. Evidence: "Per-cut settings" and "Phase 1.1 evidence".
+  - **1.2** Apply Part A and approve the library root push, then apply Part B. Approve the first npm publication by source commit, final tag and archive digest. If npm refuses the name, approve the renamed archive's new tag and digest separately. Apply Part C before any outside merge. Evidence: "Per-cut settings" and "Library publication".
+  - **2.1** With the governance owner, ratify and publish governance `1.0.0`. Merge the adoption pull requests in workflow and `web-ml`. Evidence: "Cut table" row 2.1 and "Recorded deferrals".
+  - **2.2** Approve the policy and suite pair, activate the independent conformance gate and read back its ruleset. Evidence: "Cut table" row 2.2 and "Recorded deferrals".
+  - **2.3** Apply Parts A to C to the app, and approve its root push and public release. Evidence: "Per-cut settings" and "Cut table" row 2.3.
+  - **2.4** Merge the datasets adoption and approve the retirement of the legacy hub. Evidence: "Datasets evidence" and "Cut table" row 2.4.
