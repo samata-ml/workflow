@@ -130,7 +130,7 @@ To preview a development server, the configuration may also set:
 
 `hostRequirements` stays refused until timings justify a bounded value.
 
-It refuses a tag or unresolved placeholder, a `FROM` without a digest, mounts, features, host-side hooks, host environment variables, other run arguments, a root user and a setup hook that is not a tracked file. A setting it refuses needs your own review; it does not mean the setting is always wrong.
+The checker refuses a tag or unresolved placeholder, a `FROM` without a digest, mounts, features, host-side hooks, host environment variables, other run arguments, a root user and a setup hook that is not a tracked file. A setting it refuses needs your own review; it does not mean the setting is always wrong.
 
 ### Workflow install during setup
 

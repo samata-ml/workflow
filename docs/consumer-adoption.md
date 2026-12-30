@@ -344,7 +344,7 @@ Commit the installer copy and lock as in [Clone-local workflow install](#clone-l
 
 ## Community files
 
-Each public repository vendors the community file set from `templates/community/`, fills every `{{UPPER_SNAKE}}` placeholder and checks the result with `python3 templates/community/check_community.py <root> --adopted`. The organisation defaults under `org-defaults/` go to the `samata-ml/.github` repository once the maintainer creates it.
+Each public repository vendors the community file set from `templates/community/`, fills every `{{UPPER_SNAKE}}` placeholder and checks the result with `python3 templates/community/check_community.py <root> --adopted`. The organisation defaults under `org-defaults/` are published in the `samata-ml/.github` repository.
 
 | File                                             | Owner           | Delivery                                              |
 | ------------------------------------------------ | --------------- | ----------------------------------------------------- |
