@@ -1,6 +1,6 @@
 # Hub prerequisites for the V1 sibling cuts
 
-**Status:** ready | **Updated:** 2026-12-30T10:13:27Z
+**Status:** implemented | **Updated:** 2026-12-30T10:13:57Z
 **Authors:** Claude Code (claude-opus-5-6), Claude Code (claude-opus-5-5) | **Created:** 2026-12-29T23:51:28Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-30T00:45:42Z | **Verification:** approved
 **Verified hash:** sha256:0b8c928469b08f1e94abccec9c573551a90e65c7a0eb7350a75dd04ffe1948b5
