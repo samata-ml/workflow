@@ -11,6 +11,16 @@ fail() {
 	exit 1
 }
 
+tracked() {
+	local status=0
+	git ls-files --error-unmatch -- "$1" >/dev/null 2>&1 || status=$?
+	case $status in
+	0) return 0 ;;
+	1) return 1 ;;
+	*) fail "git ls-files failed while reading $1" ;;
+	esac
+}
+
 if [[ $# -gt 0 ]]; then
 	if [[ $# -eq 1 && $1 == --help ]]; then
 		echo "$usage"
@@ -25,8 +35,28 @@ cd "$root"
 [[ -d .git ]] || fail "$root is not an ordinary clone; clone the repository again"
 
 # Replace this with the repository's own frozen dependency install.
-if [[ -f package-lock.json ]]; then
+if tracked bun.lock; then
+	timeout 600 bun install --frozen-lockfile ||
+		fail "bun install --frozen-lockfile failed or exceeded 600 seconds"
+elif [[ -f package-lock.json ]]; then
 	timeout 600 npm ci || fail "npm ci failed or exceeded 600 seconds"
+fi
+
+# Install the pinned workflow only from local main, the installer's trusted ref: install
+# also writes the launcher that reviewer sessions run.
+if tracked scripts/dev/workflow.lock.json; then
+	head=$(git symbolic-ref --quiet HEAD) || head=
+	if [[ $head == refs/heads/main ]] &&
+		git rev-parse --quiet --verify 'refs/heads/main^{commit}' >/dev/null; then
+		status=0
+		python3 scripts/dev/install-workflow.py install || status=$?
+		if ((status != 0)); then
+			echo "container-setup: workflow install failed (exit $status); fix the lock or network access and rebuild, or use the native route in README" >&2
+			exit "$status"
+		fi
+	else
+		echo "container-setup: workflow install skipped, HEAD is not on local main; to install, run from a checkout of main: python3 scripts/dev/install-workflow.py install" >&2
+	fi
 fi
 
 # Enable a tracked hook only when the clone has no hooks path of its own.

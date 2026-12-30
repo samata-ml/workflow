@@ -229,3 +229,7 @@ credential-free shell with cosign v3.1.7: the tarball SHA-256 matched `release-m
 `cosign verify-blob-attestation` printed `Verified OK`, the anonymously pulled index
 `sha256:5fea02f777094a77e66e7d49b084771d32ba58f287c911780c8c1b29ae776101` held exactly
 `linux/amd64` and `linux/arm64`, and `cosign verify` accepted the image's keyless signature.
+
+This release does not complete phase 1.1. The [cut record](v1-cut-record.md#phase-11-evidence) lists
+the checks still outstanding: the consumer lock reconciliation, the public fork repeat, the second
+release and its approval, the pin rollback rehearsal and the Part C readback.

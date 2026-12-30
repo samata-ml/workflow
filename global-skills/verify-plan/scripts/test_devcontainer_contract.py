@@ -775,6 +775,75 @@ class StarterTest(TemporaryCase):
                 with self.assertRaises(starter.Refused):
                     starter.check(repository)
 
+    def test_preview_port_settings(self) -> None:
+        repository = self.spoke()
+        path = repository / ".devcontainer" / "devcontainer.json"
+        original = json.loads(path.read_text(encoding="utf-8"))
+
+        def write(change: dict) -> None:
+            path.write_text(json.dumps({**original, **change}), encoding="utf-8")
+
+        actions = ("notify", "openBrowser", "openBrowserOnce", "openPreview", "silent", "ignore")
+        ports = list(range(1, len(actions))) + [65535]
+        accepted = (
+            {
+                "forwardPorts": [5173, 6006],
+                "portsAttributes": {
+                    "5173": {"label": "App", "onAutoForward": "openBrowser"},
+                    "6006": {"label": "s" * 64, "onAutoForward": "silent"},
+                },
+            },
+            {
+                "forwardPorts": ports,
+                "portsAttributes": {
+                    str(port): {"onAutoForward": action} for port, action in zip(ports, actions)
+                },
+            },
+        )
+        for change in accepted:
+            write(change)
+            result = self.run_checker("check", str(repository))
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        def attributes(value: object, port: str = "5173") -> dict:
+            return {"forwardPorts": [5173], "portsAttributes": {port: value}}
+
+        refused = [
+            ("forwardPorts", {"forwardPorts": value})
+            for value in (
+                [0],
+                [65536],
+                [True],
+                [5173.0],
+                ["5173"],
+                ["127.0.0.1:5173"],
+                [5173, 5173],
+                [],
+                5173,
+            )
+        ]
+        refused += [
+            ("portsAttributes", {"portsAttributes": []}),
+            ("portsAttributes.5173", {"portsAttributes": {"5173": {}}}),
+            ("portsAttributes.6006", attributes({}, "6006")),
+            ("portsAttributes.05173", attributes({}, "05173")),
+            ("portsAttributes.5173", attributes("App")),
+            ("portsAttributes.5173.protocol", attributes({"protocol": "https"})),
+            ("portsAttributes.5173.nested", attributes({"nested": {"label": "App"}})),
+            ("portsAttributes.5173.label", attributes({"label": {"text": "App"}})),
+            ("portsAttributes.5173.label", attributes({"label": ""})),
+            ("portsAttributes.5173.label", attributes({"label": "a" * 65})),
+            ("portsAttributes.5173.label", attributes({"label": "App\n"})),
+            ("portsAttributes.5173.onAutoForward", attributes({"onAutoForward": "open"})),
+            ("portsAttributes.5173.onAutoForward", attributes({"onAutoForward": ["notify"]})),
+            ("hostRequirements", {"hostRequirements": {"cpus": 4}}),
+        ]
+        for key, change in refused:
+            with self.subTest(change=change):
+                write(change)
+                with self.assertRaisesRegex(starter.Refused, re.escape(key)):
+                    starter.check(repository)
+
     def test_usage_errors_exit_two(self) -> None:
         for argv in ((), ("render",), ("check",), ("unknown",)):
             with self.subTest(argv=argv):
@@ -789,6 +858,187 @@ class StarterTest(TemporaryCase):
         self.assertEqual(
             [entry["platform"]["architecture"] for entry in index["manifests"]], ["amd64", "arm64"]
         )
+
+
+STUB_INSTALLER = """import os, sys
+from pathlib import Path
+
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(" ".join(["install-workflow.py", *sys.argv[1:]]) + "\\n")
+Path(".workflow").mkdir(exist_ok=True)
+Path(".workflow/marker").write_text("installed\\n")
+print("stub installer output", file=sys.stderr)
+sys.exit(int(os.environ.get("FAKE_INSTALL_STATUS", "0")))
+"""
+
+
+class SpokeSetupTest(TemporaryCase):
+    """The real spoke starter hook in a temporary clone, with fake bun, npm and timeout."""
+
+    HOOK = STARTERS / "spoke" / "scripts" / "dev" / "container-setup"
+    INSTALL = [
+        "timeout 600 bun install --frozen-lockfile",
+        "bun install --frozen-lockfile",
+    ]
+    SKIP = (
+        "container-setup: workflow install skipped, HEAD is not on local main; to install, "
+        "run from a checkout of main: python3 scripts/dev/install-workflow.py install\n"
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        exec_path = subprocess.run(
+            ["git", "--exec-path"], capture_output=True, text=True, timeout=30, check=True
+        ).stdout.strip()
+        for name, target in {
+            "git": str(Path(exec_path) / "git"),
+            "python3": sys.executable,
+            "bash": shutil.which("bash"),
+        }.items():
+            (self.bin / name).symlink_to(target)
+        for name in ("npm", "bun", "timeout"):
+            (self.bin / name).write_text(FAKE_TOOL.format(python=sys.executable))
+            (self.bin / name).chmod(0o755)
+        self.log = self.tmp / "log"
+        self.env = {
+            "PATH": str(self.bin),
+            "HOME": str(self.tmp),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "FAKE_LOG": str(self.log),
+            "FAKE_LIMIT": "30",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        self.clone = self.tmp / "clone"
+
+    def git(self, *args: str) -> str:
+        identity = ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid")
+        return subprocess.run(
+            ["git", *identity, "-c", "commit.gpgsign=false", *args],
+            cwd=self.clone,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        ).stdout
+
+    def clone_with(self, *names: str) -> None:
+        files = {
+            ".gitignore": ".workflow/\n",
+            "scripts/dev/install-workflow.py": STUB_INSTALLER,
+            "bun.lock": "{}\n",
+            "package-lock.json": "{}\n",
+            "scripts/dev/workflow.lock.json": "{}\n",
+        }
+        for name in (".gitignore", "scripts/dev/install-workflow.py", *names):
+            path = self.clone / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(files[name])
+        self.git("init", "-q", "--initial-branch=main")
+        self.git("add", "--", ".")
+        self.git("commit", "-qm", "seed")
+
+    def run_hook(self, **env: str) -> subprocess.CompletedProcess:
+        self.log.unlink(missing_ok=True)
+        return subprocess.run(
+            [str(self.HOOK)],
+            cwd=self.clone,
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def calls(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def state(self) -> tuple:
+        return (
+            self.git("status", "--porcelain", "--untracked-files=all"),
+            self.git("ls-files", "--stage"),
+            self.git("for-each-ref"),
+            self.git("symbolic-ref", "HEAD"),
+        )
+
+    def test_main_installs_dependencies_then_the_workflow(self) -> None:
+        self.clone_with("bun.lock", "package-lock.json", "scripts/dev/workflow.lock.json")
+        before = self.state()
+        for _ in range(2):
+            result = self.run_hook()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.calls(), [*self.INSTALL, "install-workflow.py install"])
+            self.assertEqual(self.state(), before)
+        self.assertTrue((self.clone / ".workflow" / "marker").is_file())
+
+    def test_installer_refusal_fails_setup_with_its_status(self) -> None:
+        self.clone_with("bun.lock", "scripts/dev/workflow.lock.json")
+        for status in (1, 2):
+            with self.subTest(status):
+                result = self.run_hook(FAKE_INSTALL_STATUS=str(status))
+                self.assertEqual(result.returncode, status)
+                self.assertEqual(
+                    result.stderr.splitlines(),
+                    [
+                        "stub installer output",
+                        f"container-setup: workflow install failed (exit {status}); fix the lock "
+                        "or network access and rebuild, or use the native route in README",
+                    ],
+                )
+
+    def test_failed_dependency_install_stops_before_the_installer(self) -> None:
+        self.clone_with("bun.lock", "scripts/dev/workflow.lock.json")
+        for env in ({"FAKE_NPM": "fail"}, {"FAKE_NPM": "hang", "FAKE_LIMIT": "1"}):
+            with self.subTest(**env):
+                result = self.run_hook(**env)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(
+                    "bun install --frozen-lockfile failed or exceeded 600 seconds", result.stderr
+                )
+                self.assertNotIn("install-workflow.py install", self.calls())
+                self.assertFalse((self.clone / ".workflow").exists())
+
+    def test_away_from_local_main_the_installer_is_skipped(self) -> None:
+        self.clone_with("bun.lock", "scripts/dev/workflow.lock.json")
+
+        def check(label: str) -> None:
+            with self.subTest(label):
+                before = sorted(path.name for path in self.clone.glob(".workflow/*"))
+                result = self.run_hook()
+                self.assertEqual((result.returncode, result.stderr), (0, self.SKIP))
+                self.assertEqual(self.calls(), self.INSTALL)
+                self.assertEqual(
+                    sorted(path.name for path in self.clone.glob(".workflow/*")), before
+                )
+
+        self.git("switch", "-q", "-c", "feature")
+        check("another branch without an install")
+        self.assertFalse((self.clone / ".workflow").exists())
+        (self.clone / ".workflow").mkdir()
+        (self.clone / ".workflow" / "earlier").write_text("earlier\n")
+        check("another branch")
+        self.git("switch", "-q", "--detach", "main")
+        check("detached at main")
+        self.git("commit", "-qm", "later", "--allow-empty")
+        check("detached elsewhere")
+        self.git("switch", "-q", "feature")
+        self.git("branch", "-q", "-D", "main")
+        check("no local main")
+        shutil.rmtree(self.clone / ".workflow")
+        check("no local main and no install")
+        self.assertFalse((self.clone / ".workflow").exists())
+
+    def test_without_the_tracked_locks_setup_is_as_before(self) -> None:
+        self.clone_with("package-lock.json")
+        # An untracked workflow lock or Bun lock is not the repository's pin.
+        (self.clone / "bun.lock").write_text("{}\n")
+        (self.clone / "scripts" / "dev" / "workflow.lock.json").write_text("{}\n")
+        result = self.run_hook()
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(self.calls(), ["timeout 600 npm ci", "npm ci"])
 
 
 DESKTOP = ROOT / "scripts" / "dev" / "desktop"
