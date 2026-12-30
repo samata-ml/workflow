@@ -4,9 +4,10 @@
 
 ## Implementation and verification log
 
-| When (UTC) | Task | Agent (model) | Outcome / commands / evidence |
-| ---------- | ---- | ------------- | ----------------------------- |
-| —          | —    | —             | Not started                   |
+| When (UTC)           | Task | Agent (model)                   | Outcome / commands / evidence                                                                                                                                                                                                                                                                               |
+| -------------------- | ---- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| —                    | —    | —                               | Not started                                                                                                                                                                                                                                                                                                 |
+| 2026-12-30T09:32:18Z | T1   | Claude Code (claude-sonnet-5-6) | Observed bun run verify exit 0 at 2026-12-30T09:32:08Z (test counts unavailable). bun run verify (registered, VERIFIED: T1); bun run plans:check passed within it. Changed templates/devcontainer/check_starter.py, global-skills/verify-plan/scripts/test_devcontainer_contract.py, docs/dev-containers.md |
 
 ## Plan review history
 

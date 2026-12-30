@@ -1,6 +1,6 @@
 # Hub prerequisites for the V1 sibling cuts
 
-**Status:** ready | **Updated:** 2026-12-30T00:45:42Z
+**Status:** ready | **Updated:** 2026-12-30T09:32:18Z
 **Authors:** Claude Code (claude-opus-5-6), Claude Code (claude-opus-5-5) | **Created:** 2026-12-29T23:51:28Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-30T00:45:42Z | **Verification:** approved
 **Verified hash:** sha256:0b8c928469b08f1e94abccec9c573551a90e65c7a0eb7350a75dd04ffe1948b5
@@ -154,11 +154,11 @@ The tasks are independent. An outstanding or held item in the cut record complet
 - **Must not touch:** `.devcontainer/`, `devcontainer/`, `templates/public-release/`, `.github/`
 - **Implementation:** Add `forwardPorts` and `portsAttributes` to the allowed keys with the validation in "Starter checker (T1)". Keep `hostRequirements` and every other refusal unchanged. In "Adopting in another repository", document the two settings and say that `hostRequirements` stays refused.
 - **Acceptance criteria:**
-  - [ ] A starter with `forwardPorts: [5173, 6006]` and `portsAttributes` giving each a `label` and an allowed `onAutoForward` passes `check`.
-  - [ ] Each of these is refused with a message naming the key: port `0`, port `65536`, `true`, `5173.0`, `"5173"`, `"127.0.0.1:5173"`, a duplicate port, an empty port list, an attribute for an unlisted port, an unknown attribute key, a nested object in an attribute, an empty or overlong label, an unknown `onAutoForward` value and any `hostRequirements`.
-  - [ ] The existing `StarterTest` cases pass unchanged, and the rendered spoke and governance starters still pass.
+  - [x] A starter with `forwardPorts: [5173, 6006]` and `portsAttributes` giving each a `label` and an allowed `onAutoForward` passes `check`.
+  - [x] Each of these is refused with a message naming the key: port `0`, port `65536`, `true`, `5173.0`, `"5173"`, `"127.0.0.1:5173"`, a duplicate port, an empty port list, an attribute for an unlisted port, an unknown attribute key, a nested object in an attribute, an empty or overlong label, an unknown `onAutoForward` value and any `hostRequirements`.
+  - [x] The existing `StarterTest` cases pass unchanged, and the rendered spoke and governance starters still pass.
 - **Verification:** `bun run verify` and `bun run plans:check`.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-30T09:32:18Z)
 
 ### T2 — Install locked dependencies and the workflow pin during container setup
 

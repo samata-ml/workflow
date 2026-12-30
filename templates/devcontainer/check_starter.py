@@ -37,7 +37,12 @@ ALLOWED_KEYS = {
     "runArgs",
     "postCreateCommand",
     "waitFor",
+    "forwardPorts",
+    "portsAttributes",
 }
+# The only keys and actions reviewed for one forwarded port.
+PORT_ATTRIBUTES = {"label", "onAutoForward"}
+AUTO_FORWARD = ("notify", "openBrowser", "openBrowserOnce", "openPreview", "silent", "ignore")
 RUN_ARGS = ["--cap-drop=ALL", "--security-opt=no-new-privileges"]
 
 
@@ -99,6 +104,41 @@ def check_dockerfile(path: Path) -> None:
         raise Refused(f"no FROM line in {path}")
 
 
+def check_ports(config: dict) -> None:
+    ports: list[int] = []
+    if "forwardPorts" in config:
+        ports = config["forwardPorts"]
+        # bool is an int subclass, so compare the exact type.
+        if (
+            not isinstance(ports, list)
+            or not ports
+            or not all(type(port) is int and 1 <= port <= 65535 for port in ports)
+            or len(set(ports)) != len(ports)
+        ):
+            raise Refused("forwardPorts must be a list of distinct integers from 1 to 65535")
+    if "portsAttributes" not in config:
+        return
+    attributes = config["portsAttributes"]
+    if not isinstance(attributes, dict):
+        raise Refused("portsAttributes must be an object")
+    forwarded = {str(port) for port in ports}
+    for port, values in attributes.items():
+        name = f"portsAttributes.{port}"
+        if port not in forwarded:
+            raise Refused(f"{name} names a port that forwardPorts does not list")
+        if not isinstance(values, dict):
+            raise Refused(f"{name} must be an object")
+        unknown = sorted(set(values) - PORT_ATTRIBUTES)
+        if unknown:
+            raise Refused(f"unreviewed settings: {', '.join(f'{name}.{key}' for key in unknown)}")
+        if "label" in values:
+            label = values["label"]
+            if not isinstance(label, str) or not 0 < len(label) <= 64 or not label.isprintable():
+                raise Refused(f"{name}.label must be 1 to 64 printable characters")
+        if "onAutoForward" in values and values["onAutoForward"] not in AUTO_FORWARD:
+            raise Refused(f"{name}.onAutoForward must be one of {', '.join(AUTO_FORWARD)}")
+
+
 def check(repository: Path) -> None:
     folder = repository / ".devcontainer"
     try:
@@ -117,6 +157,7 @@ def check(repository: Path) -> None:
     for key in ("containerUser", "remoteUser"):
         if config.get(key) != "vscode":
             raise Refused(f"{key} must be the unprivileged vscode user")
+    check_ports(config)
 
     if ("image" in config) == ("build" in config):
         raise Refused("set exactly one of image and build")

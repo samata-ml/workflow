@@ -775,6 +775,75 @@ class StarterTest(TemporaryCase):
                 with self.assertRaises(starter.Refused):
                     starter.check(repository)
 
+    def test_preview_port_settings(self) -> None:
+        repository = self.spoke()
+        path = repository / ".devcontainer" / "devcontainer.json"
+        original = json.loads(path.read_text(encoding="utf-8"))
+
+        def write(change: dict) -> None:
+            path.write_text(json.dumps({**original, **change}), encoding="utf-8")
+
+        actions = ("notify", "openBrowser", "openBrowserOnce", "openPreview", "silent", "ignore")
+        ports = list(range(1, len(actions))) + [65535]
+        accepted = (
+            {
+                "forwardPorts": [5173, 6006],
+                "portsAttributes": {
+                    "5173": {"label": "App", "onAutoForward": "openBrowser"},
+                    "6006": {"label": "s" * 64, "onAutoForward": "silent"},
+                },
+            },
+            {
+                "forwardPorts": ports,
+                "portsAttributes": {
+                    str(port): {"onAutoForward": action} for port, action in zip(ports, actions)
+                },
+            },
+        )
+        for change in accepted:
+            write(change)
+            result = self.run_checker("check", str(repository))
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        def attributes(value: object, port: str = "5173") -> dict:
+            return {"forwardPorts": [5173], "portsAttributes": {port: value}}
+
+        refused = [
+            ("forwardPorts", {"forwardPorts": value})
+            for value in (
+                [0],
+                [65536],
+                [True],
+                [5173.0],
+                ["5173"],
+                ["127.0.0.1:5173"],
+                [5173, 5173],
+                [],
+                5173,
+            )
+        ]
+        refused += [
+            ("portsAttributes", {"portsAttributes": []}),
+            ("portsAttributes.5173", {"portsAttributes": {"5173": {}}}),
+            ("portsAttributes.6006", attributes({}, "6006")),
+            ("portsAttributes.05173", attributes({}, "05173")),
+            ("portsAttributes.5173", attributes("App")),
+            ("portsAttributes.5173.protocol", attributes({"protocol": "https"})),
+            ("portsAttributes.5173.nested", attributes({"nested": {"label": "App"}})),
+            ("portsAttributes.5173.label", attributes({"label": {"text": "App"}})),
+            ("portsAttributes.5173.label", attributes({"label": ""})),
+            ("portsAttributes.5173.label", attributes({"label": "a" * 65})),
+            ("portsAttributes.5173.label", attributes({"label": "App\n"})),
+            ("portsAttributes.5173.onAutoForward", attributes({"onAutoForward": "open"})),
+            ("portsAttributes.5173.onAutoForward", attributes({"onAutoForward": ["notify"]})),
+            ("hostRequirements", {"hostRequirements": {"cpus": 4}}),
+        ]
+        for key, change in refused:
+            with self.subTest(change=change):
+                write(change)
+                with self.assertRaisesRegex(starter.Refused, re.escape(key)):
+                    starter.check(repository)
+
     def test_usage_errors_exit_two(self) -> None:
         for argv in ((), ("render",), ("check",), ("unknown",)):
             with self.subTest(argv=argv):

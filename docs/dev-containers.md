@@ -123,6 +123,13 @@ After committing, check the repository:
 python3 <workflow clone>/templates/devcontainer/check_starter.py check .
 ```
 
+To preview a development server, the configuration may also set:
+
+- `forwardPorts`: a list of distinct integers from 1 to 65535. Strings such as `host:port` are refused.
+- `portsAttributes`: an object keyed by ports listed in `forwardPorts`, written as strings. Each value may set only `label` (1 to 64 printable characters) and `onAutoForward` (`notify`, `openBrowser`, `openBrowserOnce`, `openPreview`, `silent` or `ignore`).
+
+`hostRequirements` stays refused until timings justify a bounded value.
+
 It refuses a tag or unresolved placeholder, a `FROM` without a digest, mounts, features, host-side hooks, host environment variables, other run arguments, a root user and a setup hook that is not a tracked file. A setting it refuses needs your own review; it does not mean the setting is always wrong.
 
 ### Change or restore a pin
