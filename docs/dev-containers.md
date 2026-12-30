@@ -99,7 +99,7 @@ The container covers contribution and verification. Planning, reviewing, impleme
 
 Each repository owns its configuration, setup, verification and release. Starters are in [templates/devcontainer/](../templates/devcontainer/):
 
-- **`spoke/`** is a single-image configuration with an example setup hook, `scripts/dev/container-setup`, and an example thin child Dockerfile.
+- **`spoke/`** is a single-image configuration with an example setup hook, [`scripts/dev/container-setup`](#workflow-install-during-setup), and an example thin child Dockerfile.
 - **`governance/`** builds locally from its own copy of the base recipe. It names no hub image, bundle or pin, so it works before the hub image exists. Policy generation and the first governance revision are not part of it.
 
 No public image is published yet. [V1 workflow bundle publication](../specification/plans/archive/v1-workflow-bundle-publication.md) owns publishing it; until then there is no digest to adopt, and no placeholder may be committed as one.
@@ -132,6 +132,22 @@ To preview a development server, the configuration may also set:
 
 It refuses a tag or unresolved placeholder, a `FROM` without a digest, mounts, features, host-side hooks, host environment variables, other run arguments, a root user and a setup hook that is not a tracked file. A setting it refuses needs your own review; it does not mean the setting is always wrong.
 
+### Workflow install during setup
+
+The spoke hook installs locked dependencies first: `bun install --frozen-lockfile` when `bun.lock` is tracked, otherwise `npm ci` when `package-lock.json` exists, each within 600 seconds.
+
+To have setup install the workflow too, commit the installer copy and `scripts/dev/workflow.lock.json` as in [Clone-local workflow install](consumer-adoption.md#clone-local-workflow-install). Without a tracked lock, setup does nothing more.
+
+**Trust rule.** Setup runs `python3 scripts/dev/install-workflow.py install` only when `HEAD` is attached to local `main`, the installer's trusted ref, because `install` also writes the launcher that reviewer sessions run. A refusal fails setup with the installer's exit status. On another branch, with a detached `HEAD` or without a local `main`, setup prints one line, leaves `.workflow/` as it is and succeeds. To install then, run this from a checkout of `main`:
+
+```sh
+python3 scripts/dev/install-workflow.py install
+```
+
+The rule does not make fork code safe. The hook comes from the checked-out branch, so a branch that changes the hook can get around the rule. [Read fork code](#before-you-open-fork-code) before you open it in a container.
+
+`install` writes links that hold absolute paths. After setup inside a container has installed, a session on the host that uses the same clone is refused until you run `install` again on the host.
+
 ### Change or restore a pin
 
 Change the digest in one commit and rebuild with `--remove-existing-container`. To go back, revert that commit and rebuild: the previous image returns and your commits stay in the clone. When the V1 adoption change arrives, update or restore the image, workflow bundle and source pins together, in one commit and one revert.
@@ -147,7 +163,8 @@ Change the digest in one commit and rebuild with `--remove-existing-container`. 
 
 In each repository:
 
-- [ ] Render or copy the starter and replace the setup hook with your frozen dependency install.
+- [ ] Render or copy the starter and replace the setup hook's dependency step with your frozen dependency install.
+- [ ] To install the workflow during setup, commit the installer copy and lock. Setup then installs automatically on local `main` ([trust rule](#workflow-install-during-setup)). Governance pins no workflow bundle, so its hook does not install one.
 - [ ] Confirm that the verification command you document is the one in your `AGENTS.md`.
 - [ ] Run `check_starter.py check` on the committed configuration.
 - [ ] Verify in a fresh clone on each architecture you will claim, and record the run. A run on one architecture says nothing about the other.

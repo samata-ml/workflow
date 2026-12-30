@@ -35,6 +35,8 @@ An adopting repository installs one reviewed workflow revision into an ignored `
    python3 scripts/dev/install-workflow.py install
    ```
 
+   In a [Dev Container](#dev-container-adoption) made from the spoke starter, setup runs this command itself, but only when `HEAD` is attached to local `main`. On another branch, with a detached `HEAD` or without a local `main`, it skips the install and leaves `.workflow/` as it is. Then run the command above from a checkout of `main`. The [trust rule](dev-containers.md#workflow-install-during-setup) gives the reason and its limits, including why a host session needs a new `install` on the host after a container has installed.
+
 `verify` makes the same checks without installing and prints one JSON result. When the lock has `image`, `verify` also checks, anonymously, that the registry serves an index with exactly that digest, that it holds `linux/amd64` and `linux/arm64`, and that its cosign signature matches the lock's signer. `image.reference` is a repository name without tag or digest. `install` does not check the image, so run `verify` after you change the pin. Exit status `0` is success, `1` a verification or guard failure and `2` a usage or lock-format error.
 
 Downloading needs `github.com`, the release asset host it redirects to (`release-assets.githubusercontent.com` or `objects.githubusercontent.com`) and the Sigstore TUF host (`tuf-repo-cdn.sigstore.dev`). Once the lock gains `image`, `verify` also needs `ghcr.io` and the blob host it redirects to (`pkg-containers.githubusercontent.com`).
@@ -337,6 +339,8 @@ V1 owns the reusable CI workflow and the container owns tool provisioning. The o
 ## Dev Container adoption
 
 Container setup is optional and separate from the steps above. Start from the starters and follow the checklist in [Adopting in another repository](dev-containers.md#adopting-in-another-repository). Each repository keeps its own verification and lands its own configuration.
+
+Commit the installer copy and lock as in [Clone-local workflow install](#clone-local-workflow-install). Container setup then installs the workflow automatically on local `main` ([trust rule](dev-containers.md#workflow-install-during-setup)). To roll back, revert the source, bundle and image pins together in one commit and rebuild.
 
 ## Community files
 

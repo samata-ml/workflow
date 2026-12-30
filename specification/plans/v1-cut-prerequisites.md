@@ -1,6 +1,6 @@
 # Hub prerequisites for the V1 sibling cuts
 
-**Status:** ready | **Updated:** 2026-12-30T09:32:18Z
+**Status:** ready | **Updated:** 2026-12-30T09:54:26Z
 **Authors:** Claude Code (claude-opus-5-6), Claude Code (claude-opus-5-5) | **Created:** 2026-12-29T23:51:28Z
 **Verified by:** Claude Code (claude-opus-5-6) | **Verified:** 2026-12-30T00:45:42Z | **Verification:** approved
 **Verified hash:** sha256:0b8c928469b08f1e94abccec9c573551a90e65c7a0eb7350a75dd04ffe1948b5
@@ -172,17 +172,17 @@ The tasks are independent. An outstanding or held item in the cut record complet
   - Document the trust rule in `docs/dev-containers.md` and in "Set up" step 4 of `docs/consumer-adoption.md`: when setup installs, when it skips, why, and the command to run from a checkout of `main`.
   - Test the real hook in a temporary clone. Put fake `bun`, `npm` and `timeout` on `PATH`, keep the real `python3`, and commit a stub `scripts/dev/install-workflow.py` that logs its arguments, writes a marker under the ignored `.workflow/` and exits with a chosen status.
 - **Acceptance criteria:**
-  - [ ] On local `main`, a tracked `bun.lock` runs `bun install --frozen-lockfile` under `timeout 600`, and a tracked workflow lock then runs the stub installer once with exactly the argument `install`.
-  - [ ] On local `main`, an installer exit of `1` makes setup exit `1`, and an exit of `2` makes it exit `2`. Each prints the one-line failure message after the installer's output.
-  - [ ] A failing or timed-out dependency install makes setup exit `1` before the installer runs.
-  - [ ] With `HEAD` on another branch while local `main` exists, setup installs dependencies, does not call the installer, leaves an existing `.workflow/` unchanged, prints the one-line skip message and exits `0`.
-  - [ ] With a detached `HEAD`, including one at the commit of `main`, the outcome is the same.
-  - [ ] In a clone without local `main`, the outcome is the same, and a clone that has no `.workflow/` gains none.
-  - [ ] Without a tracked `scripts/dev/workflow.lock.json`, the installer is not called and no skip message is printed. Without `bun.lock`, the existing `npm ci` behaviour is unchanged.
-  - [ ] Running setup twice leaves tracked files, the index and refs unchanged.
-  - [ ] `docs/dev-containers.md` and `docs/consumer-adoption.md` both state the trust rule and the command for a checkout of `main`.
+  - [x] On local `main`, a tracked `bun.lock` runs `bun install --frozen-lockfile` under `timeout 600`, and a tracked workflow lock then runs the stub installer once with exactly the argument `install`.
+  - [x] On local `main`, an installer exit of `1` makes setup exit `1`, and an exit of `2` makes it exit `2`. Each prints the one-line failure message after the installer's output.
+  - [x] A failing or timed-out dependency install makes setup exit `1` before the installer runs.
+  - [x] With `HEAD` on another branch while local `main` exists, setup installs dependencies, does not call the installer, leaves an existing `.workflow/` unchanged, prints the one-line skip message and exits `0`.
+  - [x] With a detached `HEAD`, including one at the commit of `main`, the outcome is the same.
+  - [x] In a clone without local `main`, the outcome is the same, and a clone that has no `.workflow/` gains none.
+  - [x] Without a tracked `scripts/dev/workflow.lock.json`, the installer is not called and no skip message is printed. Without `bun.lock`, the existing `npm ci` behaviour is unchanged.
+  - [x] Running setup twice leaves tracked files, the index and refs unchanged.
+  - [x] `docs/dev-containers.md` and `docs/consumer-adoption.md` both state the trust rule and the command for a checkout of `main`.
 - **Verification:** `bun run verify` and `bun run plans:check`.
-- **Progress:** [ ] Not started
+- **Progress:** [x] Completed (2026-12-30T09:54:26Z)
 
 ### T3 — Create the cut record and align the release documents
 
